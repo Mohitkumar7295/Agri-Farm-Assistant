@@ -15,6 +15,8 @@ public class ExpenseCreateDto {
     @NotNull(message = "Farm ID is required")
     private UUID farmId;
 
+    private UUID batchId;
+
     @NotBlank(message = "Domain is required (FISHERIES, POULTRY, GENERAL)")
     private String domain;
 

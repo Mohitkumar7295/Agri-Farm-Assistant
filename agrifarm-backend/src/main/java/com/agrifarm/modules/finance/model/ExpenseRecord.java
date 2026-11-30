@@ -26,6 +26,9 @@ public class ExpenseRecord {
     @Column(name = "user_id", nullable = false)
     private UUID userId;
 
+    @Column(name = "batch_id")
+    private UUID batchId;
+
     @Column(nullable = false, length = 50)
     private String domain; // FISHERIES, POULTRY, GENERAL
 

@@ -10,4 +10,5 @@ import java.util.UUID;
 @Repository
 public interface SamplingLogRepository extends JpaRepository<SamplingLog, UUID> {
     List<SamplingLog> findAllByBatchIdOrderBySamplingDateDesc(UUID batchId);
+    List<SamplingLog> findAllByBatchIdOrderBySamplingDateAsc(UUID batchId);
 }

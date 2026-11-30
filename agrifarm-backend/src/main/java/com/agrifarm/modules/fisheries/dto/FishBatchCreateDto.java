@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -16,6 +17,9 @@ public class FishBatchCreateDto {
 
     @NotNull(message = "stockingDate is required")
     private LocalDate stockingDate;
+
+    private Double targetHarvestWeightGrams;
+    private BigDecimal expectedMarketPricePerKg;
 
     @NotEmpty(message = "At least one stocked specie is required")
     @Valid

@@ -3,6 +3,7 @@ package com.agrifarm.modules.fisheries.model;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -32,6 +33,12 @@ public class FishBatch {
     @Column(nullable = false)
     @Builder.Default
     private String status = "ACTIVE";
+
+    @Column(name = "target_harvest_weight_grams")
+    private Double targetHarvestWeightGrams;
+
+    @Column(name = "expected_market_price_per_kg", precision = 10, scale = 2)
+    private BigDecimal expectedMarketPricePerKg;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default

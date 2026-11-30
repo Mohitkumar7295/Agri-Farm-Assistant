@@ -66,6 +66,8 @@ public class PoultryService {
                 .hatchDate(dto.getHatchDate())
                 .initialAvgWeightGrams(dto.getInitialAvgWeightGrams())
                 .currentAvgWeightGrams(dto.getInitialAvgWeightGrams())
+                .targetHarvestWeightGrams(dto.getTargetHarvestWeightGrams())
+                .expectedMarketPricePerKg(dto.getExpectedMarketPricePerKg())
                 .status("ACTIVE")
                 .build());
 

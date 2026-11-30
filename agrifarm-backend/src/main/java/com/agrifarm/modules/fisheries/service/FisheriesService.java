@@ -58,6 +58,8 @@ public class FisheriesService {
                 .pondId(pondId)
                 .batchCode(dto.getBatchCode().trim())
                 .stockingDate(dto.getStockingDate())
+                .targetHarvestWeightGrams(dto.getTargetHarvestWeightGrams())
+                .expectedMarketPricePerKg(dto.getExpectedMarketPricePerKg())
                 .status("ACTIVE")
                 .build());
 

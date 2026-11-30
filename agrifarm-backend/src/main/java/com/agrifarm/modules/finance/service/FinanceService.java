@@ -48,6 +48,7 @@ public class FinanceService {
         ExpenseRecord record = ExpenseRecord.builder()
                 .farmId(dto.getFarmId())
                 .userId(userId)
+                .batchId(dto.getBatchId())
                 .domain(dto.getDomain().trim().toUpperCase())
                 .category(dto.getCategory().trim().toUpperCase())
                 .amountInr(dto.getAmountInr())

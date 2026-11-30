@@ -11,4 +11,5 @@ import java.util.UUID;
 public interface ExpenseRepository extends JpaRepository<ExpenseRecord, UUID> {
     List<ExpenseRecord> findAllByFarmIdAndUserIdOrderByIncurredOnDesc(UUID farmId, UUID userId);
     List<ExpenseRecord> findAllByUserIdOrderByIncurredOnDesc(UUID userId);
+    List<ExpenseRecord> findAllByBatchIdAndUserIdOrderByIncurredOnAsc(UUID batchId, UUID userId);
 }

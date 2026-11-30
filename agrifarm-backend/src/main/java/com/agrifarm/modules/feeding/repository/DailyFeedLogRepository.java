@@ -10,4 +10,5 @@ import java.util.UUID;
 @Repository
 public interface DailyFeedLogRepository extends JpaRepository<DailyFeedLog, UUID> {
     List<DailyFeedLog> findAllByEntityIdOrderByLoggedAtDesc(UUID entityId);
+    List<DailyFeedLog> findAllByEntityIdOrderByLoggedAtAsc(UUID entityId);
 }

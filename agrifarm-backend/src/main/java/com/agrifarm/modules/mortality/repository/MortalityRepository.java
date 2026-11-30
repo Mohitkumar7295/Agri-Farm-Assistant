@@ -10,4 +10,5 @@ import java.util.UUID;
 @Repository
 public interface MortalityRepository extends JpaRepository<MortalityRecord, UUID> {
     List<MortalityRecord> findAllByEntityIdOrderByLogDateDesc(UUID entityId);
+    List<MortalityRecord> findAllByEntityIdOrderByLogDateAsc(UUID entityId);
 }
