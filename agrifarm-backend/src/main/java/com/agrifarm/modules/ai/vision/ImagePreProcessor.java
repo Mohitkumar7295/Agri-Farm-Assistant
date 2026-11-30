@@ -35,7 +35,12 @@ public class ImagePreProcessor {
         if (file.getSize() > MAX_FILE_SIZE_BYTES) {
             throw new IllegalArgumentException("Image file exceeds maximum allowed size of 5 MB");
         }
-        String contentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";
+        String rawContentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";
+        int semiIdx = rawContentType.indexOf(';');
+        String contentType = (semiIdx >= 0 ? rawContentType.substring(0, semiIdx) : rawContentType).trim();
+        if (contentType.isEmpty() || "application/octet-stream".equals(contentType)) {
+            contentType = inferImageContentType(file.getOriginalFilename());
+        }
         if (!ALLOWED_CONTENT_TYPES.contains(contentType)) {
             throw new IllegalArgumentException("Unsupported image format. Allowed: JPEG, PNG, WEBP");
         }
@@ -66,6 +71,23 @@ public class ImagePreProcessor {
         } catch (IOException ex) {
             throw new IllegalStateException("Failed to preprocess image: " + ex.getMessage(), ex);
         }
+    }
+
+    private String inferImageContentType(String originalFilename) {
+        if (originalFilename == null) {
+            return "";
+        }
+        String lower = originalFilename.toLowerCase();
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            return "image/jpeg";
+        }
+        if (lower.endsWith(".png")) {
+            return "image/png";
+        }
+        if (lower.endsWith(".webp")) {
+            return "image/webp";
+        }
+        return "";
     }
 
     private BufferedImage resizeIfNeeded(BufferedImage src) {

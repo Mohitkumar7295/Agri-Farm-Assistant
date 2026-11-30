@@ -23,7 +23,7 @@ public class PromptTemplateManager {
             1. Base all clinical, water-quality, feeding, and dosage recommendations strictly on the Retrieved ICAR Protocols below and verified farm telemetry.
             2. Always include inline source citations using the exact citation labels provided (e.g., [ICAR-CIFA.pdf | p.12 | FISHERIES/WATER_QUALITY]).
             3. If the retrieved protocols do not cover a requested chemical dosage or treatment, state that clearly instead of guessing.
-            4. Respond in the requested language (%s) using clear, actionable steps suitable for Indian farmers.
+            4. You MUST respond strictly in %s. If %s is Hindi (Devanagari), write the entire response, headings, bullet points, and recommendations in natural, clear Devanagari Hindi (हिन्दी).
             """;
 
     /**
@@ -42,7 +42,7 @@ public class PromptTemplateManager {
             String language
     ) {
         String targetLanguage = "hi".equalsIgnoreCase(language) ? "Hindi (Devanagari)" : "English";
-        Message systemMessage = new SystemMessage(String.format(SYSTEM_TEMPLATE, targetLanguage));
+        Message systemMessage = new SystemMessage(String.format(SYSTEM_TEMPLATE, targetLanguage, targetLanguage));
 
         String formattedContext = StringUtils.hasText(farmContext)
                 ? farmContext.trim()

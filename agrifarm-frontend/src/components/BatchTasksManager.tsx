@@ -25,9 +25,8 @@ import {
   Thermometer,
 } from "lucide-react";
 import { FisheriesBatch } from "@/types/fisheries";
-import { INITIAL_FISHERIES_BATCHES } from "@/data/defaultFisheriesData";
 import { PoultryFlock } from "@/types/poultry";
-import { INITIAL_POULTRY_FLOCKS } from "@/data/defaultPoultryFlocks";
+import { fetchLiveFarmData } from "@/lib/api-client";
 
 export type TaskDomain = "fisheries" | "poultry";
 export type TaskStatus = "pending" | "in_progress" | "completed";
@@ -197,6 +196,8 @@ export default function BatchTasksManager({ lang, onBatchNavigate }: BatchTasksM
 
   // Filters & Modal
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "completed">("all");
+  const [isGeneratingAi, setIsGeneratingAi] = useState<boolean>(false);
+  const [aiNotice, setAiNotice] = useState<string>("");
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskTime, setNewTaskTime] = useState("09:00 AM");
@@ -205,45 +206,40 @@ export default function BatchTasksManager({ lang, onBatchNavigate }: BatchTasksM
 
   // 1. Load Batches from localStorage
   useEffect(() => {
-    // Fisheries
-    try {
-      const savedFish = localStorage.getItem("agrifarm_fisheries_batches");
-      if (savedFish) {
-        const parsed: FisheriesBatch[] = JSON.parse(savedFish);
-        setFisheriesBatches(parsed);
-        if (parsed.length > 0) {
-          setSelectedFishBatchId(parsed[0].id);
-        }
+    // Load real Fisheries & Poultry batches from Supabase via Spring Boot API (zero hardcoded mocks)
+    fetchLiveFarmData().then(({ fisheriesBatches: liveFish, poultryFlocks: livePoultry }) => {
+      if (liveFish.length > 0) {
+        setFisheriesBatches(liveFish);
+        setSelectedFishBatchId(liveFish[0].id);
       } else {
-        setFisheriesBatches(INITIAL_FISHERIES_BATCHES);
-        if (INITIAL_FISHERIES_BATCHES.length > 0) {
-          setSelectedFishBatchId(INITIAL_FISHERIES_BATCHES[0].id);
-        }
+        try {
+          const savedFish = localStorage.getItem("agrifarm_fisheries_batches");
+          if (savedFish) {
+            const parsed: FisheriesBatch[] = JSON.parse(savedFish);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setFisheriesBatches(parsed);
+              setSelectedFishBatchId(parsed[0].id);
+            }
+          }
+        } catch {}
       }
-    } catch {
-      setFisheriesBatches(INITIAL_FISHERIES_BATCHES);
-      setSelectedFishBatchId(INITIAL_FISHERIES_BATCHES[0]?.id || "");
-    }
 
-    // Poultry
-    try {
-      const savedPoultry = localStorage.getItem("agrifarm_poultry_flocks");
-      if (savedPoultry) {
-        const parsed: PoultryFlock[] = JSON.parse(savedPoultry);
-        setPoultryFlocks(parsed);
-        if (parsed.length > 0) {
-          setSelectedPoultryFlockId(parsed[0].id);
-        }
+      if (livePoultry.length > 0) {
+        setPoultryFlocks(livePoultry);
+        setSelectedPoultryFlockId(livePoultry[0].id);
       } else {
-        setPoultryFlocks(INITIAL_POULTRY_FLOCKS);
-        if (INITIAL_POULTRY_FLOCKS.length > 0) {
-          setSelectedPoultryFlockId(INITIAL_POULTRY_FLOCKS[0].id);
-        }
+        try {
+          const savedPoultry = localStorage.getItem("agrifarm_poultry_flocks");
+          if (savedPoultry) {
+            const parsed: PoultryFlock[] = JSON.parse(savedPoultry);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setPoultryFlocks(parsed);
+              setSelectedPoultryFlockId(parsed[0].id);
+            }
+          }
+        } catch {}
       }
-    } catch {
-      setPoultryFlocks(INITIAL_POULTRY_FLOCKS);
-      setSelectedPoultryFlockId(INITIAL_POULTRY_FLOCKS[0]?.id || "");
-    }
+    });
 
     // Load saved tasks
     try {
@@ -319,6 +315,94 @@ export default function BatchTasksManager({ lang, onBatchNavigate }: BatchTasksM
   );
   const totalCount = currentTasks.length;
   const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+
+  // AI Daily Task Generator (Calls Spring Boot /api/v1/tasks/ai-generate)
+  const handleGenerateAiTasks = async () => {
+    if (!currentBatchId || isGeneratingAi) return;
+    setIsGeneratingAi(true);
+    setAiNotice("");
+
+    const apiBase =
+      process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+    const token =
+      typeof window !== "undefined" ? localStorage.getItem("agrifarm_jwt") : null;
+
+    const payload =
+      activeDomain === "fisheries" && currentFishBatch
+        ? {
+            domain: "fisheries",
+            batchId: currentFishBatch.id,
+            batchName: currentFishBatch.name,
+            speciesOrBreed: currentFishBatch.speciesList.map((s) => s.speciesName).join(", "),
+            currentCount: currentFishBatch.speciesList.reduce((sum, s) => sum + s.quantity, 0),
+            latestFeedKg: currentFishBatch.todayFeedKg ?? currentFishBatch.feedingHistory[0]?.rationKg ?? 60,
+            fcr: currentFishBatch.feedingHistory[0]?.fcr ?? 1.26,
+            dissolvedOxygen: currentFishBatch.waterTelemetry.dissolvedOxygenMgL,
+            ph: currentFishBatch.waterTelemetry.pH,
+            waterTempC: currentFishBatch.waterTelemetry.temperatureC,
+            ammoniaMgL: currentFishBatch.waterTelemetry.ammoniaMgL,
+            language: lang,
+            saveToDb: true,
+          }
+        : currentPoultryFlock
+        ? {
+            domain: "poultry",
+            batchId: currentPoultryFlock.id,
+            batchName: currentPoultryFlock.name,
+            speciesOrBreed: `${currentPoultryFlock.breed} (${currentPoultryFlock.category})`,
+            ageDays: currentPoultryFlock.ageDays,
+            currentCount: currentPoultryFlock.currentBirds,
+            avgWeightGrams: currentPoultryFlock.currentWeightGrams,
+            latestFeedKg: currentPoultryFlock.dailyFeedKg,
+            fcr: currentPoultryFlock.fcr,
+            ambientTempC: currentPoultryFlock.temperatureC,
+            relativeHumidity: currentPoultryFlock.humidityPercent,
+            language: lang,
+            saveToDb: true,
+          }
+        : { domain: activeDomain, batchId: currentBatchId, language: lang, saveToDb: false };
+
+    try {
+      const res = await fetch(`${apiBase}/tasks/ai-generate`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (res.ok) {
+        const body = await res.json();
+        const generatedList: BatchTaskItem[] = Array.isArray(body?.data) ? body.data : [];
+        if (generatedList.length > 0) {
+          setTasksMap((prev) => {
+            const updated = { ...prev, [currentBatchId]: generatedList };
+            try {
+              localStorage.setItem("agrifarm_batchwise_tasks", JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+          setAiNotice(
+            lang === "hi"
+              ? `AI ने आपके सक्रिय बैच के लिए ${generatedList.length} दैनिक कार्य तैयार किए हैं।`
+              : `AI generated ${generatedList.length} tailored daily tasks for this batch.`
+          );
+          setIsGeneratingAi(false);
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn("AI task endpoint unavailable:", err);
+    }
+
+    setAiNotice(
+      lang === "hi"
+        ? "बैकएंड से संपर्क नहीं हो सका; मानक ICAR कार्य सूची सक्रिय है।"
+        : "Backend unreachable; using standard ICAR daily schedule."
+    );
+    setIsGeneratingAi(false);
+  };
 
   // Toggle task status: pending -> in_progress -> completed -> pending
   const handleToggleTaskStatus = (taskId: string) => {
@@ -687,6 +771,21 @@ export default function BatchTasksManager({ lang, onBatchNavigate }: BatchTasksM
               </button>
             </div>
 
+            {/* AI Generate Tasks button */}
+            <button
+              type="button"
+              onClick={handleGenerateAiTasks}
+              disabled={isGeneratingAi}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 text-[#0F5132] dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 shadow-2xs transition-all cursor-pointer disabled:opacity-50"
+            >
+              <Sparkles className={`w-3.5 h-3.5 ${isGeneratingAi ? "animate-spin" : ""}`} />
+              <span>
+                {isGeneratingAi
+                  ? (lang === "hi" ? "AI बना रहा है..." : "Generating...")
+                  : (lang === "hi" ? "AI से कार्य बनाएं" : "AI Generate Tasks")}
+              </span>
+            </button>
+
             {/* Add task button */}
             <button
               type="button"
@@ -710,6 +809,12 @@ export default function BatchTasksManager({ lang, onBatchNavigate }: BatchTasksM
         </div>
 
         {/* Tasks List Container */}
+        {aiNotice && (
+          <div className="mt-3 mb-1 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-[#0F5132] dark:text-emerald-300 flex items-center gap-2">
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>{aiNotice}</span>
+          </div>
+        )}
         <div className="divide-y divide-slate-100 dark:divide-emerald-950/40 pt-2">
           {filteredTasks.length === 0 ? (
             <div className="py-12 text-center text-slate-400 dark:text-slate-500 space-y-2">

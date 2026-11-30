@@ -43,7 +43,7 @@ import {
   COMMON_POULTRY_BREEDS,
   PoultryCategory,
 } from "@/types/poultry";
-import { INITIAL_POULTRY_FLOCKS } from "@/data/defaultPoultryFlocks";
+import { fetchLiveFarmData } from "@/lib/api-client";
 import {
   poultryTranslations,
   PoultryLanguage,
@@ -110,26 +110,20 @@ export default function PoultryPage() {
       setLang(savedLang);
     }
 
-    const savedFlocks = localStorage.getItem("agrifarm_poultry_flocks");
-    if (savedFlocks) {
-      try {
-        const parsed = JSON.parse(savedFlocks);
-        setFlocks(parsed);
-      } catch (e) {
-        setFlocks(INITIAL_POULTRY_FLOCKS);
-        localStorage.setItem(
-          "agrifarm_poultry_flocks",
-          JSON.stringify(INITIAL_POULTRY_FLOCKS)
-        );
+    fetchLiveFarmData().then(({ poultryFlocks }) => {
+      if (poultryFlocks.length > 0) {
+        setFlocks(poultryFlocks);
+      } else {
+        const savedFlocks = localStorage.getItem("agrifarm_poultry_flocks");
+        if (savedFlocks) {
+          try {
+            const parsed = JSON.parse(savedFlocks);
+            if (Array.isArray(parsed)) setFlocks(parsed);
+          } catch {}
+        }
       }
-    } else {
-      setFlocks(INITIAL_POULTRY_FLOCKS);
-      localStorage.setItem(
-        "agrifarm_poultry_flocks",
-        JSON.stringify(INITIAL_POULTRY_FLOCKS)
-      );
-    }
-    setIsLoaded(true);
+      setIsLoaded(true);
+    });
   }, []);
 
   const content: PoultryContent = poultryTranslations[lang];

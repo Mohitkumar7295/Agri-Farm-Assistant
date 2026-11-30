@@ -52,6 +52,19 @@ public class AgentRouter {
             return poultryAiSpecialist;
         }
 
+        if (StringUtils.hasText(query.getDomain())) {
+            String d = query.getDomain().trim().toLowerCase(Locale.ROOT);
+            if ("fisheries".equals(d)) {
+                return fisheriesAiSpecialist;
+            }
+            if ("poultry".equals(d)) {
+                return poultryAiSpecialist;
+            }
+            if ("management".equals(d) || "farm".equals(d)) {
+                return farmManagementAiSpecialist;
+            }
+        }
+
         String text = ((query.getQuery() != null ? query.getQuery() : "") + " "
                 + (StringUtils.hasText(query.getSpecies()) ? query.getSpecies() : ""))
                 .toLowerCase(Locale.ROOT);

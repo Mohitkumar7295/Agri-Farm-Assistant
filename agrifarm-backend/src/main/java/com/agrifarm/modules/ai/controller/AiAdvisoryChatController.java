@@ -9,6 +9,7 @@ import com.agrifarm.modules.ai.dto.DiagnosisResultDto;
 import com.agrifarm.modules.ai.dto.StreamChunkDto;
 import com.agrifarm.modules.ai.model.AiConversationHistory;
 import com.agrifarm.modules.ai.model.AiMessage;
+import com.agrifarm.modules.ai.rag.FarmDataAiPipelineService;
 import com.agrifarm.modules.ai.rag.PgVectorKnowledgeRetriever;
 import com.agrifarm.modules.ai.repository.AiConversationHistoryRepository;
 import com.agrifarm.modules.ai.repository.AiMessageRepository;
@@ -46,6 +47,55 @@ public class AiAdvisoryChatController {
     private final VoiceSynthesisService voiceSynthesisService;
     private final AiConversationHistoryRepository conversationRepository;
     private final AiMessageRepository messageRepository;
+    private final FarmDataAiPipelineService farmDataAiPipelineService;
+
+    @GetMapping("/context")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getLiveFarmAiContext(
+            @RequestParam(required = false) UUID farmId,
+            @RequestParam(required = false) UUID pondId,
+            @RequestParam(required = false) UUID shedId
+    ) {
+        UUID userId = TenantContextHolder.getTenantId();
+        ChatQueryDto probe = ChatQueryDto.builder()
+                .query("context")
+                .farmId(farmId)
+                .pondId(pondId)
+                .shedId(shedId)
+                .build();
+        String summary = farmDataAiPipelineService.buildLiveFarmContextSummary(userId, probe);
+        return ResponseEntity.ok(ApiResponse.success("Live farm AI context snapshot", Map.of(
+                "userId", userId != null ? userId.toString() : "",
+                "hasLiveFarmData", !summary.isBlank(),
+                "farmContextSummary", summary
+        )));
+    }
+
+    @PostMapping("/advisory/chat")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> chatAdvisory(@Valid @RequestBody ChatQueryDto query) {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        AiSpecialist specialist = agentRouter.resolveSpecialist(query);
+        AiSpecialist.SpecialistResponse response = specialist.advise(query);
+
+        boolean verified = response.getVerification() == null || response.getVerification().isVerified();
+        List<String> warnings = response.getVerification() != null
+                ? response.getVerification().getWarnings()
+                : List.of();
+        List<String> citations = response.getCitations() != null
+                ? response.getCitations().stream().map(PgVectorKnowledgeRetriever.CitedKnowledge::getCitationLabel).toList()
+                : List.of();
+
+        persistConversation(tenantId, query, response, verified, warnings);
+
+        Map<String, Object> data = new java.util.HashMap<>();
+        data.put("agent", specialist.getAgentName());
+        data.put("protocol", specialist.getProtocolName());
+        data.put("answer", response.getAnswer());
+        data.put("citations", citations);
+        data.put("verified", verified);
+        data.put("warnings", warnings);
+
+        return ResponseEntity.ok(ApiResponse.success("AI advisory generated", data));
+    }
 
     @PostMapping(value = "/advisory/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamAdvisory(@Valid @RequestBody ChatQueryDto query) {
@@ -54,6 +104,9 @@ public class AiAdvisoryChatController {
 
         CompletableFuture.runAsync(() -> {
             try {
+                if (tenantId != null) {
+                    TenantContextHolder.setTenantId(tenantId);
+                }
                 AiSpecialist specialist = agentRouter.resolveSpecialist(query);
                 sendEvent(emitter, "agent_routing",
                         StreamChunkDto.agentRouting(specialist.getAgentName(), specialist.getProtocolName()));
@@ -87,6 +140,8 @@ public class AiAdvisoryChatController {
             } catch (Exception ex) {
                 log.error("SSE advisory stream failed: {}", ex.getMessage(), ex);
                 emitter.completeWithError(ex);
+            } finally {
+                TenantContextHolder.clear();
             }
         });
 
@@ -117,9 +172,14 @@ public class AiAdvisoryChatController {
     public ResponseEntity<ApiResponse<DiagnosisResultDto>> diagnoseImage(
             @RequestPart("file") MultipartFile file,
             @RequestParam(defaultValue = "FISHERIES") String entityType,
-            @RequestParam(required = false) UUID entityId
+            @RequestParam(required = false) UUID entityId,
+            @RequestParam(required = false) String notes,
+            @RequestParam(defaultValue = "en") String language,
+            @RequestParam(required = false) UUID conversationId
     ) {
-        DiagnosisResultDto result = diseaseVisionService.diagnose(file, entityType, entityId);
+        UUID tenantId = TenantContextHolder.getTenantId();
+        DiagnosisResultDto result = diseaseVisionService.diagnose(file, entityType, entityId, notes, language);
+        persistVisionDiagnosis(tenantId, conversationId, entityType, notes, result);
         return ResponseEntity.ok(ApiResponse.success("Disease diagnosis completed", result));
     }
 
@@ -185,6 +245,61 @@ public class AiAdvisoryChatController {
                     .build());
         } catch (Exception ex) {
             log.warn("Failed to persist AI conversation history: {}", ex.getMessage());
+        }
+    }
+
+    private void persistVisionDiagnosis(
+            UUID userId,
+            UUID conversationId,
+            String entityType,
+            String notes,
+            DiagnosisResultDto result
+    ) {
+        if (userId == null || result == null) {
+            return;
+        }
+        try {
+            String domain = entityType != null ? entityType.trim().toUpperCase() : "FISHERIES";
+            String userPrompt = String.format("[Disease Photo Scan - %s]%s",
+                    domain,
+                    (notes != null && !notes.isBlank()) ? " " + notes.trim() : "");
+            AiConversationHistory history = conversationId != null
+                    ? conversationRepository.findByIdAndUserId(conversationId, userId)
+                            .orElseGet(() -> AiConversationHistory.builder()
+                                    .userId(userId)
+                                    .domain(domain)
+                                    .title(userPrompt)
+                                    .language(result.getLanguage() != null ? result.getLanguage() : "en")
+                                    .build())
+                    : AiConversationHistory.builder()
+                            .userId(userId)
+                            .domain(domain)
+                            .title(userPrompt)
+                            .language(result.getLanguage() != null ? result.getLanguage() : "en")
+                            .build();
+            AiConversationHistory savedHistory = conversationRepository.save(history);
+
+            messageRepository.save(AiMessage.builder()
+                    .conversationId(savedHistory.getId())
+                    .role("USER")
+                    .content(userPrompt)
+                    .build());
+
+            String summary = result.getDetectedCondition() + " (" + result.getSeverity() + ") - "
+                    + (result.getVerifiedRemedy() != null ? result.getVerifiedRemedy() : "");
+            messageRepository.save(AiMessage.builder()
+                    .conversationId(savedHistory.getId())
+                    .role("ASSISTANT")
+                    .content(summary)
+                    .agentName(result.getAgentName())
+                    .protocolCitation(result.getIcarProtocolCitation())
+                    .verified(result.isVerified())
+                    .verificationWarnings(result.getVerificationWarnings() != null && !result.getVerificationWarnings().isEmpty()
+                            ? String.join("; ", result.getVerificationWarnings())
+                            : null)
+                    .build());
+        } catch (Exception ex) {
+            log.warn("Failed to persist vision diagnosis history: {}", ex.getMessage());
         }
     }
 

@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.Map;
 import java.util.UUID;
 
 @Data
@@ -22,11 +23,15 @@ public class ChatQueryDto {
     private UUID shedId;
     private UUID conversationId;
 
+    private String domain; // fisheries, poultry, management
+    private String mode;   // general, batch
+
     @Builder.Default
     private String language = "en";
 
     private String species;
     private String farmContextSummary;
+    private Map<String, Object> batchContext;
 
     // Optional live telemetry snapshot for Stage-2 threshold verification
     private Double dissolvedOxygen;

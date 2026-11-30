@@ -23,6 +23,22 @@ public class DiagnosisResultDto {
     private String verifiedRemedy;
     private int drugWithdrawalPeriodDays;
     private String icarProtocolCitation;
+    private String agentName;
+    private String domain;
+    private String language;
+    private String imageUrl;
+
+    @Builder.Default
+    private List<String> observedSymptoms = new ArrayList<>();
+
+    @Builder.Default
+    private List<String> precautions = new ArrayList<>();
+
+    @Builder.Default
+    private List<String> treatmentSteps = new ArrayList<>();
+
+    @Builder.Default
+    private List<String> ragCitations = new ArrayList<>();
 
     @Builder.Default
     private boolean verified = true;

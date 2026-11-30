@@ -45,9 +45,8 @@ import {
 } from "@/i18n/dashboardTranslations";
 import { formatFarmerName } from "@/i18n/nameTransliteration";
 import { FisheriesBatch } from "@/types/fisheries";
-import { INITIAL_FISHERIES_BATCHES } from "@/data/defaultFisheriesData";
 import { PoultryFlock } from "@/types/poultry";
-import { INITIAL_POULTRY_FLOCKS } from "@/data/defaultPoultryFlocks";
+import { apiFetch, fetchLiveFarmData } from "@/lib/api-client";
 
 export type ExpenseDomain = "fisheries" | "poultry";
 export type ExpenseCategory =
@@ -298,34 +297,60 @@ export default function ExpensePage() {
       }
     }
 
-    // Load Fisheries Batches
-    try {
-      const storedBatches = localStorage.getItem("agrifarm_fisheries_batches");
-      setFisheriesBatches(storedBatches ? JSON.parse(storedBatches) : INITIAL_FISHERIES_BATCHES);
-    } catch {
-      setFisheriesBatches(INITIAL_FISHERIES_BATCHES);
-    }
-
-    // Load Poultry Flocks
-    try {
-      const storedFlocks = localStorage.getItem("agrifarm_poultry_flocks");
-      setPoultryFlocks(storedFlocks ? JSON.parse(storedFlocks) : INITIAL_POULTRY_FLOCKS);
-    } catch {
-      setPoultryFlocks(INITIAL_POULTRY_FLOCKS);
-    }
-
-    // Load Expenses
-    try {
-      const storedExpenses = localStorage.getItem("agrifarm_batchwise_expenses");
-      if (storedExpenses) {
-        setExpenses(JSON.parse(storedExpenses));
+    // Load real Fisheries & Poultry batches and real Expenses from Supabase via Spring Boot API (zero hardcoded mocks)
+    fetchLiveFarmData().then(({ fisheriesBatches: liveFish, poultryFlocks: livePoultry }) => {
+      if (liveFish.length > 0) {
+        setFisheriesBatches(liveFish);
       } else {
-        setExpenses(INITIAL_EXPENSES);
-        localStorage.setItem("agrifarm_batchwise_expenses", JSON.stringify(INITIAL_EXPENSES));
+        try {
+          const storedBatches = localStorage.getItem("agrifarm_fisheries_batches");
+          if (storedBatches) setFisheriesBatches(JSON.parse(storedBatches));
+        } catch {}
       }
-    } catch {
-      setExpenses(INITIAL_EXPENSES);
-    }
+
+      if (livePoultry.length > 0) {
+        setPoultryFlocks(livePoultry);
+      } else {
+        try {
+          const storedFlocks = localStorage.getItem("agrifarm_poultry_flocks");
+          if (storedFlocks) setPoultryFlocks(JSON.parse(storedFlocks));
+        } catch {}
+      }
+    });
+
+    // Load real Expenses from backend or saved user records (zero hardcoded INITIAL_EXPENSES)
+    apiFetch<Array<{
+      id: string;
+      farmId?: string;
+      domain?: string;
+      category?: string;
+      amountInr?: number;
+      description?: string;
+      incurredOn?: string;
+    }>>("/finance/expenses").then((res) => {
+      if (Array.isArray(res?.data) && res.data.length > 0) {
+        const mapped: BatchExpenseItem[] = res.data.map((e) => ({
+          id: e.id,
+          domain: e.domain?.toLowerCase() === "poultry" ? "poultry" : "fisheries",
+          batchId: e.farmId || "default-farm",
+          batchName: e.domain || "Farm",
+          category: (e.category?.toLowerCase() as ExpenseCategory) || "feed",
+          amount: Number(e.amountInr || 0),
+          date: e.incurredOn || new Date().toISOString().slice(0, 10),
+          paymentMode: "Bank Transfer",
+          vendor: "Supabase Ledger",
+          notes: e.description || "",
+        }));
+        setExpenses(mapped);
+      } else {
+        try {
+          const storedExpenses = localStorage.getItem("agrifarm_batchwise_expenses");
+          if (storedExpenses) {
+            setExpenses(JSON.parse(storedExpenses));
+          }
+        } catch {}
+      }
+    });
   }, []);
 
   const saveExpenses = (updated: BatchExpenseItem[]) => {

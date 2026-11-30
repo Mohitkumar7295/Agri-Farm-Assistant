@@ -24,10 +24,11 @@ public class VoiceSynthesisService {
                     .build();
         }
 
-        // Strip markdown formatting and bracketed citations for natural speech
+        // Strip markdown formatting, emojis, bullets, and bracketed citations for natural speech
         String spoken = advisoryText
                 .replaceAll("\\[[^\\]]*\\]", "")
-                .replaceAll("[*_`#>]", " ")
+                .replaceAll("[\\p{So}\\p{Cn}]", " ")
+                .replaceAll("[*_`#>•·]", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
 

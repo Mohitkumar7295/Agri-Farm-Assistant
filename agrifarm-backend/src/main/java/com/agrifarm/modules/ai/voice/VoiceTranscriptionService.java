@@ -39,7 +39,8 @@ public class VoiceTranscriptionService {
         if (audioFile.getSize() > MAX_AUDIO_SIZE_BYTES) {
             throw new IllegalArgumentException("Audio file exceeds maximum allowed size of 10 MB");
         }
-        String contentType = audioFile.getContentType() != null ? audioFile.getContentType().toLowerCase() : "audio/wav";
+        String rawContentType = audioFile.getContentType() != null ? audioFile.getContentType().toLowerCase() : "audio/wav";
+        String contentType = rawContentType.contains(";") ? rawContentType.substring(0, rawContentType.indexOf(';')).trim() : rawContentType.trim();
         if (!ALLOWED_AUDIO_TYPES.contains(contentType)) {
             throw new IllegalArgumentException("Unsupported audio format. Allowed: WAV, MP3, WEBM, OGG");
         }

@@ -39,7 +39,7 @@ public class IcarDocumentIngestionService {
     private final ResourcePatternResolver resourcePatternResolver;
     private final JdbcTemplate jdbcTemplate;
 
-    @Value("${app.rag.dataset-path:classpath*:datasets/icar/**/*}")
+    @Value("${app.rag.dataset-path:classpath*:rag-data/**/*}")
     private String datasetPathPattern;
 
     @Value("${app.rag.chunk-size:800}")

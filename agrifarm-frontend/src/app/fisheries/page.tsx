@@ -42,7 +42,7 @@ import {
   EXACT_FISH_SPECIES,
   FishSpeciesName,
 } from "@/types/fisheries";
-import { INITIAL_FISHERIES_BATCHES } from "@/data/defaultFisheriesData";
+import { fetchLiveFarmData } from "@/lib/api-client";
 import {
   fisheriesTranslations,
   FisheriesLanguage,
@@ -110,23 +110,20 @@ export default function FisheriesPage() {
       setLang(savedLang);
     }
 
-    const savedBatches = localStorage.getItem("agrifarm_fisheries_batches");
-    if (savedBatches) {
-      try {
-        const parsed = JSON.parse(savedBatches);
-        setBatches(parsed);
-      } catch (err) {
-        console.error("Failed to parse saved batches, using seed data:", err);
-        setBatches(INITIAL_FISHERIES_BATCHES);
+    fetchLiveFarmData().then(({ fisheriesBatches }) => {
+      if (fisheriesBatches.length > 0) {
+        setBatches(fisheriesBatches);
+      } else {
+        const savedBatches = localStorage.getItem("agrifarm_fisheries_batches");
+        if (savedBatches) {
+          try {
+            const parsed = JSON.parse(savedBatches);
+            if (Array.isArray(parsed)) setBatches(parsed);
+          } catch {}
+        }
       }
-    } else {
-      setBatches(INITIAL_FISHERIES_BATCHES);
-      localStorage.setItem(
-        "agrifarm_fisheries_batches",
-        JSON.stringify(INITIAL_FISHERIES_BATCHES)
-      );
-    }
-    setIsLoaded(true);
+      setIsLoaded(true);
+    });
   }, []);
 
   const content: FisheriesContent = fisheriesTranslations[lang];

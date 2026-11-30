@@ -12,16 +12,21 @@ import {
   Search,
   Menu,
   X,
-  Paperclip,
   Mic,
   MicOff,
+  Volume2,
+  VolumeX,
+  Square,
+  Camera,
+  ShieldCheck,
+  ClipboardList,
   ArrowLeft,
   AlertTriangle,
   Languages,
 } from "lucide-react";
 import { FisheriesBatch } from "@/types/fisheries";
-import { INITIAL_FISHERIES_BATCHES } from "@/data/defaultFisheriesData";
-import { PoultryBatch, INITIAL_POULTRY_BATCHES } from "@/data/defaultPoultryData";
+import { PoultryBatch } from "@/data/defaultPoultryData";
+import { fetchLiveFarmData } from "@/lib/api-client";
 import {
   aiTranslations,
   AiLanguage,
@@ -31,6 +36,23 @@ import {
   ChatContextSelectors,
   BatchContextPayload,
 } from "@/components/ai/ChatContextSelectors";
+
+interface DiagnosisReport {
+  detectedCondition: string;
+  confidenceScore: number;
+  severity: string;
+  verifiedRemedy: string;
+  drugWithdrawalPeriodDays: number;
+  icarProtocolCitation: string;
+  agentName?: string;
+  domain?: string;
+  observedSymptoms?: string[];
+  precautions?: string[];
+  treatmentSteps?: string[];
+  ragCitations?: string[];
+  verified?: boolean;
+  verificationWarnings?: string[];
+}
 
 interface ChatMessage {
   id: string;
@@ -43,6 +65,8 @@ interface ChatMessage {
   batchContext?: BatchContextPayload | null;
   citation?: string;
   isWarning?: boolean;
+  imagePreviewUrl?: string;
+  diagnosis?: DiagnosisReport;
 }
 
 interface ChatConversation {
@@ -84,10 +108,17 @@ export default function AiAssistantPage() {
   const [inputMessage, setInputMessage] = useState<string>("");
   const [isAiStreaming, setIsAiStreaming] = useState<boolean>(false);
   const [isListening, setIsListening] = useState<boolean>(false);
+  const [autoSpeakVoice, setAutoSpeakVoice] = useState<boolean>(true);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [attachedFileNotice, setAttachedFileNotice] = useState<string>("");
+  const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string>("");
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<{ stop?: () => void } | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
 
   // Load initial settings, batches, and conversation history
   useEffect(() => {
@@ -105,25 +136,40 @@ export default function AiAssistantPage() {
       setLang(savedLang);
     }
 
-    // 2. Load fisheries batches
-    const savedFish = localStorage.getItem("agrifarm_fisheries_batches");
-    if (savedFish) {
-      try {
-        const parsed = JSON.parse(savedFish);
-        setFisheriesBatches(parsed);
-        if (parsed.length > 0) setSelectedFisheriesBatchId(parsed[0].id);
-      } catch (err) {
-        setFisheriesBatches(INITIAL_FISHERIES_BATCHES);
-        setSelectedFisheriesBatchId(INITIAL_FISHERIES_BATCHES[0].id);
+    // 2. Load real fisheries & poultry batches from Supabase via Spring Boot API (zero hardcoded mocks)
+    fetchLiveFarmData().then(({ fisheriesBatches: liveFish, poultryBatches: livePoultry }) => {
+      if (liveFish.length > 0) {
+        setFisheriesBatches(liveFish);
+        setSelectedFisheriesBatchId(liveFish[0].id);
+      } else {
+        const savedFish = localStorage.getItem("agrifarm_fisheries_batches");
+        if (savedFish) {
+          try {
+            const parsed = JSON.parse(savedFish);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setFisheriesBatches(parsed);
+              setSelectedFisheriesBatchId(parsed[0].id);
+            }
+          } catch {}
+        }
       }
-    } else {
-      setFisheriesBatches(INITIAL_FISHERIES_BATCHES);
-      setSelectedFisheriesBatchId(INITIAL_FISHERIES_BATCHES[0].id);
-    }
 
-    // 3. Load poultry batches
-    setPoultryBatches(INITIAL_POULTRY_BATCHES);
-    setSelectedPoultryBatchId(INITIAL_POULTRY_BATCHES[0].id);
+      if (livePoultry.length > 0) {
+        setPoultryBatches(livePoultry);
+        setSelectedPoultryBatchId(livePoultry[0].id);
+      } else {
+        const savedPoultry = localStorage.getItem("agrifarm_poultry_flocks");
+        if (savedPoultry) {
+          try {
+            const parsed = JSON.parse(savedPoultry);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setPoultryBatches(parsed);
+              setSelectedPoultryBatchId(parsed[0].id);
+            }
+          } catch {}
+        }
+      }
+    });
 
     // 4. Load conversations history
     const savedConv = localStorage.getItem("agrifarm_ai_conversations");
@@ -490,13 +536,65 @@ export default function AiAssistantPage() {
     };
   };
 
-  // Submit Query
-  const handleSendMessage = (textToSend?: string) => {
-    const text = (textToSend || inputMessage).trim();
-    if (!text) return;
+  const clearSelectedImage = () => {
+    setSelectedImageFile(null);
+    setImagePreviewUrl("");
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  const handleImageFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const validTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
+    if (!validTypes.includes(file.type.toLowerCase())) {
+      setAttachedFileNotice(
+        lang === "hi"
+          ? "कृपया केवल JPEG, PNG या WEBP फोटो अपलोड करें।"
+          : "Please upload a JPEG, PNG, or WEBP photo."
+      );
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAttachedFileNotice(
+        lang === "hi"
+          ? "फोटो का आकार 5 MB से कम होना चाहिए।"
+          : "Photo size must be under 5 MB."
+      );
+      return;
+    }
+
+    setSelectedImageFile(file);
+    setAttachedFileNotice("");
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setImagePreviewUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Submit Query or Disease Photo Scan (Calls live Spring Boot 4-Agent AI & Vision Core)
+  const handleSendMessage = async (textToSend?: string) => {
+    const rawText = (textToSend || inputMessage).trim();
+    const pendingImage = !textToSend ? selectedImageFile : null;
+    const pendingPreview = !textToSend ? imagePreviewUrl : "";
+    if (!rawText && !pendingImage) return;
+
+    const text =
+      rawText ||
+      (lang === "hi"
+        ? "रोग जांच के लिए फोटो अपलोड की गई"
+        : "Uploaded photo for disease detection");
 
     setInputMessage("");
     setAttachedFileNotice("");
+    if (pendingImage) {
+      clearSelectedImage();
+    }
 
     // Ensure we have an active conversation or create one
     let targetConvId = activeConversationId;
@@ -537,6 +635,7 @@ export default function AiAssistantPage() {
       mode: selectedMode,
       batchName: selectedMode === "batch" && currentBatchName ? currentBatchName : undefined,
       batchContext: activeBatchContext,
+      imagePreviewUrl: pendingPreview || undefined,
     };
 
     const requestPayload = {
@@ -544,7 +643,14 @@ export default function AiAssistantPage() {
       domain: selectedDomain,
       mode: selectedMode,
       language: lang,
+      species: activeBatchContext?.speciesOrBreed,
       batchContext: activeBatchContext,
+      dissolvedOxygen: activeBatchContext?.latestWaterQuality?.dissolvedOxygenMgL,
+      ph: activeBatchContext?.latestWaterQuality?.pH,
+      ammoniaMgL: activeBatchContext?.latestWaterQuality?.ammoniaMgL,
+      waterTempC: activeBatchContext?.latestWaterQuality?.temperatureC,
+      ambientTempC: activeBatchContext?.shedEnvironment?.temperatureC,
+      relativeHumidity: activeBatchContext?.shedEnvironment?.humidityPercent,
     };
 
     const updatedMessages = [...(targetConv.messages || []), userMsg];
@@ -554,45 +660,251 @@ export default function AiAssistantPage() {
       targetConv.messages.length === 0 ? text.slice(0, 30) : undefined
     );
 
-    // AI Response generation with full batchContext passed to handler
     setIsAiStreaming(true);
 
-    setTimeout(() => {
-      setIsAiStreaming(false);
-      const icarResult = generateIcarResponse(
-        requestPayload.query,
-        requestPayload.domain,
-        requestPayload.mode,
-        requestPayload.batchContext
-      );
+    try {
+      const apiBase =
+        process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+      const token =
+        typeof window !== "undefined" ? localStorage.getItem("agrifarm_jwt") : null;
 
-      const aiMsg: ChatMessage = {
-        id: "ai-" + (Date.now() + 1),
-        sender: "ai",
-        text: icarResult.text,
-        timestamp: new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-        domain: selectedDomain,
-        mode: selectedMode,
-        batchName: selectedMode === "batch" && currentBatchName ? currentBatchName : undefined,
-        batchContext: requestPayload.batchContext,
-        citation: icarResult.citation,
-        isWarning: icarResult.isWarning,
-      };
+      if (pendingImage) {
+        const formData = new FormData();
+        formData.append("file", pendingImage);
+        const entityType = selectedDomain === "poultry" ? "POULTRY" : "FISHERIES";
+        const selectedBatchUuid =
+          selectedMode === "batch" &&
+          selectedBatchId &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            selectedBatchId
+          )
+            ? selectedBatchId
+            : null;
 
-      const finalMessages = [...updatedMessages, aiMsg];
-      updateConversationMessages(targetConvId, finalMessages);
-    }, 600);
+        const params = new URLSearchParams({
+          entityType,
+          language: lang,
+        });
+        if (selectedBatchUuid) params.set("entityId", selectedBatchUuid);
+        if (rawText) params.set("notes", rawText);
+
+        const visionRes = await fetch(
+          `${apiBase}/ai/vision/diagnose?${params.toString()}`,
+          {
+            method: "POST",
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            body: formData,
+          }
+        );
+
+        if (visionRes.ok) {
+          const visionBody = await visionRes.json();
+          const diag: DiagnosisReport | undefined = visionBody?.data;
+          if (diag) {
+            const precautionsText =
+              diag.precautions && diag.precautions.length > 0
+                ? `\n\n${lang === "hi" ? "सावधानियां:" : "Precautions:"}\n- ${diag.precautions.join("\n- ")}`
+                : "";
+            const stepsText =
+              diag.treatmentSteps && diag.treatmentSteps.length > 0
+                ? `\n\n${lang === "hi" ? "उपचार के चरण:" : "Steps to Fix:"}\n${diag.treatmentSteps.join("\n")}`
+                : "";
+            const summaryText = `${diag.detectedCondition} (${diag.severity})${diag.verifiedRemedy ? `\n${diag.verifiedRemedy}` : ""}${precautionsText}${stepsText}`;
+
+            const citationsList =
+              diag.ragCitations && diag.ragCitations.length > 0
+                ? diag.ragCitations.join(" · ")
+                : diag.icarProtocolCitation || "ICAR Protocol";
+
+            const aiMsg: ChatMessage = {
+              id: "ai-" + (Date.now() + 1),
+              sender: "ai",
+              text: summaryText,
+              timestamp: new Date().toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+              domain: selectedDomain,
+              mode: selectedMode,
+              batchName:
+                selectedMode === "batch" && currentBatchName ? currentBatchName : undefined,
+              batchContext: requestPayload.batchContext,
+              citation: citationsList,
+              isWarning: diag.verified === false || diag.severity === "CRITICAL",
+              diagnosis: diag,
+            };
+
+            setIsAiStreaming(false);
+            updateConversationMessages(targetConvId, [...updatedMessages, aiMsg]);
+            if (autoSpeakVoice) {
+              speakAiResponse(aiMsg.text, aiMsg.id);
+            }
+            return;
+          }
+        }
+      }
+
+      const res = await fetch(`${apiBase}/ai/advisory/chat`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(requestPayload),
+      });
+
+      if (res.ok) {
+        const body = await res.json();
+        const aiData = body?.data;
+        if (aiData?.answer) {
+          const citationsList: string[] = Array.isArray(aiData.citations)
+            ? aiData.citations
+            : [];
+          const citationText =
+            citationsList.length > 0
+              ? citationsList.join(" · ")
+              : `${aiData.agent || "AgriFarm AI"} (${aiData.protocol || "ICAR"})`;
+
+          const aiMsg: ChatMessage = {
+            id: "ai-" + (Date.now() + 1),
+            sender: "ai",
+            text: aiData.answer,
+            timestamp: new Date().toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            domain: selectedDomain,
+            mode: selectedMode,
+            batchName:
+              selectedMode === "batch" && currentBatchName ? currentBatchName : undefined,
+            batchContext: requestPayload.batchContext,
+            citation: citationText,
+            isWarning: aiData.verified === false,
+          };
+
+          setIsAiStreaming(false);
+          updateConversationMessages(targetConvId, [...updatedMessages, aiMsg]);
+          if (autoSpeakVoice) {
+            speakAiResponse(aiMsg.text, aiMsg.id);
+          }
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn("Live AI endpoint unavailable, using grounded ICAR fallback:", err);
+    }
+
+    // Graceful offline / fallback ICAR response
+    const icarResult = generateIcarResponse(
+      requestPayload.query,
+      requestPayload.domain,
+      requestPayload.mode,
+      requestPayload.batchContext
+    );
+
+    const aiMsg: ChatMessage = {
+      id: "ai-" + (Date.now() + 1),
+      sender: "ai",
+      text: icarResult.text,
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      domain: selectedDomain,
+      mode: selectedMode,
+      batchName: selectedMode === "batch" && currentBatchName ? currentBatchName : undefined,
+      batchContext: requestPayload.batchContext,
+      citation: icarResult.citation,
+      isWarning: icarResult.isWarning,
+    };
+
+    setIsAiStreaming(false);
+    updateConversationMessages(targetConvId, [...updatedMessages, aiMsg]);
+    if (autoSpeakVoice) {
+      speakAiResponse(aiMsg.text, aiMsg.id);
+    }
   };
 
-  // Voice dictation toggle (Web Speech API if available)
-  const toggleVoiceInput = () => {
+  // Stop active TTS playback
+  const stopSpeaking = () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingMessageId(null);
+  };
+
+  // Text-to-Speech (TTS) playback using backend VoiceSynthesisService + Web Speech Synthesis
+  const speakAiResponse = async (rawText: string, messageId: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+
+    if (speakingMessageId === messageId) {
+      stopSpeaking();
+      return;
+    }
+
+    stopSpeaking();
+    setSpeakingMessageId(messageId);
+
+    let spokenText = rawText
+      .replace(/\[[^\]]*\]/g, "")
+      .replace(/[*_`#>•·]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    let languageCode = lang === "hi" ? "hi-IN" : "en-IN";
+
+    try {
+      const apiBase =
+        process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+      const token = localStorage.getItem("agrifarm_jwt");
+      const res = await fetch(`${apiBase}/ai/voice/synthesize`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ text: rawText, language: lang }),
+      });
+      if (res.ok) {
+        const body = await res.json();
+        if (body?.data?.spokenText) spokenText = body.data.spokenText;
+        if (body?.data?.languageCode) languageCode = body.data.languageCode;
+      }
+    } catch {
+      // use normalized spokenText locally
+    }
+
+    if (!spokenText) {
+      setSpeakingMessageId(null);
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(spokenText);
+    utterance.lang = languageCode;
+    utterance.rate = 0.98;
+    const voices = window.speechSynthesis.getVoices();
+    const matchedVoice =
+      voices.find((v) => v.lang.toLowerCase() === languageCode.toLowerCase()) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(lang === "hi" ? "hi" : "en"));
+    if (matchedVoice) {
+      utterance.voice = matchedVoice;
+    }
+    utterance.onend = () => setSpeakingMessageId(null);
+    utterance.onerror = () => setSpeakingMessageId(null);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  // Voice dictation & hands-free Voice Chat (Web Speech API + MediaRecorder -> /ai/voice/transcribe fallback)
+  const toggleVoiceInput = async () => {
     if (isListening) {
+      recognitionRef.current?.stop?.();
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.stop();
+      }
       setIsListening(false);
       return;
     }
+
+    stopSpeaking();
 
     if (
       typeof window !== "undefined" &&
@@ -600,9 +912,14 @@ export default function AiAssistantPage() {
     ) {
       try {
         const SpeechRec =
-          (window as any).SpeechRecognition ||
-          (window as any).webkitSpeechRecognition;
-        const recognition = new SpeechRec();
+          (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
+            .SpeechRecognition ||
+          (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
+        if (!SpeechRec) return;
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const recognition = new (SpeechRec as any)();
+        recognitionRef.current = recognition;
         recognition.lang = lang === "hi" ? "hi-IN" : "en-IN";
         recognition.interimResults = false;
         recognition.maxAlternatives = 1;
@@ -610,28 +927,69 @@ export default function AiAssistantPage() {
         recognition.onstart = () => setIsListening(true);
         recognition.onend = () => setIsListening(false);
         recognition.onerror = () => setIsListening(false);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         recognition.onresult = (e: any) => {
-          const transcript = e.results[0][0].transcript;
+          const transcript = e?.results?.[0]?.[0]?.transcript?.trim();
           if (transcript) {
-            setInputMessage((prev) => (prev ? prev + " " + transcript : transcript));
+            setInputMessage(transcript);
+            handleSendMessage(transcript);
           }
         };
 
         recognition.start();
+        return;
       } catch (err) {
-        console.error("Speech recognition error:", err);
+        console.warn("Web SpeechRecognition failed, trying MediaRecorder:", err);
         setIsListening(false);
       }
-    } else {
-      setIsListening(true);
-      setTimeout(() => {
+    }
+
+    // Fallback: record audio via MediaRecorder and send to Spring Boot /api/v1/ai/voice/transcribe
+    if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const recorder = new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+        const chunks: BlobPart[] = [];
+
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) chunks.push(e.data);
+        };
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          setIsListening(false);
+          const audioBlob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+          const formData = new FormData();
+          formData.append("audio", audioBlob, "voice.webm");
+
+          try {
+            const apiBase =
+              process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+            const token = localStorage.getItem("agrifarm_jwt");
+            const res = await fetch(`${apiBase}/ai/voice/transcribe?language=${lang}`, {
+              method: "POST",
+              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+              body: formData,
+            });
+            if (res.ok) {
+              const body = await res.json();
+              const text = body?.data?.text?.trim();
+              if (text) {
+                setInputMessage(text);
+                handleSendMessage(text);
+              }
+            }
+          } catch (err) {
+            console.warn("Audio transcription upload failed:", err);
+          }
+        };
+
+        setIsListening(true);
+        recorder.start();
+      } catch (err) {
+        console.warn("Microphone permission denied or unavailable:", err);
         setIsListening(false);
-        setInputMessage(
-          lang === "hi"
-            ? "तालाब में घुलित ऑक्सीजन स्तर कैसे जांचें?"
-            : "How to check dissolved oxygen levels in nursery pond?"
-        );
-      }, 1200);
+      }
     }
   };
 
@@ -981,6 +1339,32 @@ export default function AiAssistantPage() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            {/* Voice Response Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                if (autoSpeakVoice) stopSpeaking();
+                setAutoSpeakVoice((prev) => !prev);
+              }}
+              title={lang === "hi" ? "AI आवाज़ उत्तर चालू/बंद करें" : "Toggle AI Voice Response"}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
+                autoSpeakVoice
+                  ? "border-emerald-300 bg-emerald-50 text-[#0F5132]"
+                  : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+              }`}
+            >
+              {autoSpeakVoice ? (
+                <Volume2 className="w-3.5 h-3.5 text-[#0F5132]" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+              )}
+              <span className="hidden sm:inline">
+                {autoSpeakVoice
+                  ? lang === "hi" ? "आवाज़ चालू" : "Voice On"
+                  : lang === "hi" ? "आवाज़ बंद" : "Voice Off"}
+              </span>
+            </button>
+
             {/* Language Selector */}
             <button
               onClick={toggleLanguage}
@@ -1033,6 +1417,16 @@ export default function AiAssistantPage() {
                     >
                       {isUser ? (
                         <div className="max-w-[85%] sm:max-w-[70%] rounded-xl px-3.5 py-2.5 bg-emerald-50 border border-emerald-200/80 text-xs sm:text-sm text-emerald-950 font-medium leading-relaxed shadow-2xs">
+                          {msg.imagePreviewUrl && (
+                            <div className="mb-2 overflow-hidden rounded-lg border border-emerald-200 bg-white">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={msg.imagePreviewUrl}
+                                alt={lang === "hi" ? "अपलोड की गई रोग फोटो" : "Uploaded disease photo"}
+                                className="max-h-48 w-full object-cover"
+                              />
+                            </div>
+                          )}
                           <div className="whitespace-pre-wrap">{msg.text}</div>
                           <div className="text-[10px] text-emerald-700/70 text-right mt-1 font-normal">
                             {msg.timestamp}
@@ -1062,14 +1456,135 @@ export default function AiAssistantPage() {
                                 <span>{content.citations.safetyOverride}</span>
                               </div>
                             )}
-                            <div className="whitespace-pre-wrap">{msg.text}</div>
+
+                            {msg.diagnosis ? (
+                              <div className="space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                                  <div>
+                                    <div className="text-xs sm:text-sm font-bold text-[#0F5132]">
+                                      {msg.diagnosis.detectedCondition}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {msg.diagnosis.agentName || "ICAR Vision Agent"} ·{" "}
+                                      {lang === "hi" ? "विश्वास" : "Confidence"}:{" "}
+                                      {Math.round((msg.diagnosis.confidenceScore || 0) * 100)}%
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                      msg.diagnosis.severity === "CRITICAL"
+                                        ? "bg-red-100 text-red-700"
+                                        : msg.diagnosis.severity === "MODERATE"
+                                        ? "bg-amber-100 text-amber-800"
+                                        : "bg-emerald-100 text-emerald-800"
+                                    }`}
+                                  >
+                                    {msg.diagnosis.severity}
+                                  </span>
+                                </div>
+
+                                {msg.diagnosis.verifiedRemedy && (
+                                  <p className="text-xs sm:text-sm text-slate-700">
+                                    {msg.diagnosis.verifiedRemedy}
+                                  </p>
+                                )}
+
+                                {msg.diagnosis.observedSymptoms &&
+                                  msg.diagnosis.observedSymptoms.length > 0 && (
+                                    <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-2.5">
+                                      <div className="text-[11px] font-bold text-slate-700 mb-1">
+                                        {lang === "hi" ? "देखे गए लक्षण" : "Observed Symptoms"}
+                                      </div>
+                                      <ul className="list-disc pl-4 space-y-0.5 text-xs text-slate-600">
+                                        {msg.diagnosis.observedSymptoms.map((sym, idx) => (
+                                          <li key={idx}>{sym}</li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                {msg.diagnosis.precautions &&
+                                  msg.diagnosis.precautions.length > 0 && (
+                                    <div className="rounded-lg bg-amber-50/70 border border-amber-200 p-2.5">
+                                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-900 mb-1">
+                                        <ShieldCheck className="w-3.5 h-3.5 text-amber-700" />
+                                        <span>
+                                          {lang === "hi"
+                                            ? "बचाव और सावधानियां"
+                                            : "Precautions & Biosecurity"}
+                                        </span>
+                                      </div>
+                                      <ul className="list-disc pl-4 space-y-1 text-xs text-amber-950">
+                                        {msg.diagnosis.precautions.map((prec, idx) => (
+                                          <li key={idx}>{prec}</li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                {msg.diagnosis.treatmentSteps &&
+                                  msg.diagnosis.treatmentSteps.length > 0 && (
+                                    <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-2.5">
+                                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0F5132] mb-1">
+                                        <ClipboardList className="w-3.5 h-3.5 text-[#0F5132]" />
+                                        <span>
+                                          {lang === "hi"
+                                            ? "सुधार के चरणबद्ध उपाय"
+                                            : "Steps to Fix & Treatment"}
+                                        </span>
+                                      </div>
+                                      <ol className="list-decimal pl-4 space-y-1 text-xs text-emerald-950">
+                                        {msg.diagnosis.treatmentSteps.map((step, idx) => (
+                                          <li key={idx}>{step}</li>
+                                        ))}
+                                      </ol>
+                                    </div>
+                                  )}
+
+                                {msg.diagnosis.drugWithdrawalPeriodDays > 0 && (
+                                  <div className="text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-md px-2.5 py-1.5">
+                                    {lang === "hi"
+                                      ? `दवा निकासी अवधि: फसल/बिक्री से पहले ${msg.diagnosis.drugWithdrawalPeriodDays} दिन प्रतीक्षा करें।`
+                                      : `Drug Withdrawal Period: Wait ${msg.diagnosis.drugWithdrawalPeriodDays} days before harvest/sale.`}
+                                  </div>
+                                )}
+
+                                {msg.diagnosis.verificationWarnings &&
+                                  msg.diagnosis.verificationWarnings.length > 0 && (
+                                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                                      {msg.diagnosis.verificationWarnings.join(" · ")}
+                                    </div>
+                                  )}
+                              </div>
+                            ) : (
+                              <div className="whitespace-pre-wrap">{msg.text}</div>
+                            )}
                             {msg.citation && (
                               <div className="mt-2 pt-1.5 border-t border-slate-100 text-[10px] text-slate-500 font-medium">
                                 {msg.citation}
                               </div>
                             )}
-                            <div className="text-[10px] text-slate-400 text-right mt-1">
-                              {msg.timestamp}
+                            <div className="mt-1.5 flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => speakAiResponse(msg.text, msg.id)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-[#0F5132] transition-colors"
+                              >
+                                {speakingMessageId === msg.id ? (
+                                  <>
+                                    <Square className="w-3 h-3 fill-current" />
+                                    <span>{lang === "hi" ? "रोकें" : "Stop"}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="w-3.5 h-3.5" />
+                                    <span>{lang === "hi" ? "सुनें" : "Listen"}</span>
+                                  </>
+                                )}
+                              </button>
+                              <span className="text-[10px] text-slate-400">
+                                {msg.timestamp}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -1116,6 +1631,45 @@ export default function AiAssistantPage() {
               </div>
             )}
 
+            {selectedImageFile && imagePreviewUrl && (
+              <div className="mb-2 flex items-center justify-between gap-3 bg-emerald-50/80 border border-emerald-200 rounded-xl px-3 py-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={imagePreviewUrl}
+                    alt="Selected lesion preview"
+                    className="w-11 h-11 rounded-lg object-cover border border-emerald-200 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#0F5132] truncate">
+                      {selectedImageFile.name}
+                    </div>
+                    <div className="text-[10px] text-slate-600">
+                      {lang === "hi"
+                        ? "रोग पहचान के लिए तैयार — लक्षण लिखें या सीधे भेजें"
+                        : "Ready for disease scan — add symptom notes or press Send"}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearSelectedImage}
+                  aria-label="Remove selected image"
+                  className="p-1 rounded-full text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handleImageFileSelect}
+              className="hidden"
+            />
+
             <div className="rounded-2xl border border-slate-200 bg-slate-50/70 px-3 pt-2 pb-2 focus-within:border-emerald-500 focus-within:bg-white focus-within:ring-1 focus-within:ring-emerald-500/40 transition-all shadow-2xs">
               <form
                 onSubmit={(e) => {
@@ -1124,20 +1678,22 @@ export default function AiAssistantPage() {
                 }}
                 className="flex items-center gap-2"
               >
-                {/* Attachment Button */}
+                {/* Disease Photo Upload Button */}
                 <button
                   type="button"
-                  onClick={() =>
-                    setAttachedFileNotice(
-                      lang === "hi"
-                        ? "हालिया जल गुणवत्ता टेलीमेट्री लॉग संलग्न किया गया।"
-                        : "Recent pond water telemetry log attached."
-                    )
+                  onClick={() => fileInputRef.current?.click()}
+                  title={
+                    lang === "hi"
+                      ? "मछली या मुर्गी रोग फोटो अपलोड करें"
+                      : "Upload fish or poultry disease photo"
                   }
-                  title={content.input.attachTooltip}
-                  className="p-1.5 rounded-full text-slate-500 hover:text-[#0F5132] hover:bg-emerald-100/50 transition-colors"
+                  className={`p-1.5 rounded-full transition-colors ${
+                    selectedImageFile
+                      ? "bg-emerald-100 text-[#0F5132]"
+                      : "text-slate-500 hover:text-[#0F5132] hover:bg-emerald-100/50"
+                  }`}
                 >
-                  <Paperclip className="w-4 h-4" />
+                  <Camera className="w-4 h-4" />
                 </button>
 
                 {/* Wide Text Input */}
@@ -1147,7 +1703,11 @@ export default function AiAssistantPage() {
                   value={inputMessage}
                   onChange={(e) => setInputMessage(e.target.value)}
                   placeholder={
-                    selectedMode === "batch" && currentBatchName
+                    selectedImageFile
+                      ? lang === "hi"
+                        ? "वैकल्पिक लक्षण लिखें (या सीधे भेजें)..."
+                        : "Add optional symptom notes (or press Send)..."
+                      : selectedMode === "batch" && currentBatchName
                       ? `${content.input.placeholderBatchPrefix} ${currentBatchName.split(" - ")[0]}...`
                       : content.input.placeholderGeneral
                   }
@@ -1171,7 +1731,7 @@ export default function AiAssistantPage() {
                 {/* Send Button */}
                 <button
                   type="submit"
-                  disabled={!inputMessage.trim() || isAiStreaming}
+                  disabled={(!inputMessage.trim() && !selectedImageFile) || isAiStreaming}
                   title={content.input.sendTooltip}
                   className="p-2 rounded-full bg-[#0F5132] hover:bg-[#15803d] text-white disabled:opacity-40 transition-colors shadow-2xs"
                 >

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import dynamic from "next/dynamic";
+import { API_BASE_URL } from "@/lib/api-client";
 import {
   Mail,
   Phone,
@@ -400,7 +401,7 @@ export default function LoginPage() {
     };
 
     try {
-      const response = await fetch("http://localhost:8080/api/v1/auth/register", {
+      const response = await fetch(`${API_BASE_URL}/auth/register`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -476,7 +477,7 @@ export default function LoginPage() {
     setIsLoading(true);
 
     try {
-      const response = await fetch("http://localhost:8080/api/v1/auth/email/send-otp", {
+      const response = await fetch(`${API_BASE_URL}/auth/email/send-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: cleanEmail }),
@@ -585,7 +586,7 @@ export default function LoginPage() {
     setIsLoading(true);
 
     try {
-      const res = await fetch("http://localhost:8080/api/v1/auth/email/send-otp", {
+      const res = await fetch(`${API_BASE_URL}/auth/email/send-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: activeOtpEmail.trim().toLowerCase() }),
@@ -626,7 +627,7 @@ export default function LoginPage() {
     let backendUser: any = null;
 
     try {
-      const res = await fetch("http://localhost:8080/api/v1/auth/email/verify-otp", {
+      const res = await fetch(`${API_BASE_URL}/auth/email/verify-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

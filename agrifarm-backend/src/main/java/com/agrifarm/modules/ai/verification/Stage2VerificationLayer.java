@@ -113,6 +113,22 @@ public class Stage2VerificationLayer {
         if (diagnosis == null) {
             return null;
         }
+        if (diagnosis.getObservedSymptoms() == null) {
+            diagnosis.setObservedSymptoms(new ArrayList<>());
+        }
+        if (diagnosis.getPrecautions() == null) {
+            diagnosis.setPrecautions(new ArrayList<>());
+        }
+        if (diagnosis.getTreatmentSteps() == null) {
+            diagnosis.setTreatmentSteps(new ArrayList<>());
+        }
+        if (diagnosis.getRagCitations() == null) {
+            diagnosis.setRagCitations(new ArrayList<>());
+        }
+        if (!StringUtils.hasText(diagnosis.getVerifiedRemedy()) && !diagnosis.getTreatmentSteps().isEmpty()) {
+            diagnosis.setVerifiedRemedy(String.join(" ", diagnosis.getTreatmentSteps()));
+        }
+
         List<String> warnings = diagnosis.getVerificationWarnings() != null
                 ? new ArrayList<>(diagnosis.getVerificationWarnings())
                 : new ArrayList<>();
@@ -128,8 +144,9 @@ public class Stage2VerificationLayer {
             diagnosis.setDrugWithdrawalPeriodDays(0);
             warnings.add("Invalid negative withdrawal period reset to 0.");
         }
-        if (diagnosis.getVerifiedRemedy() != null
-                && ANTIBIOTIC_PATTERN.matcher(diagnosis.getVerifiedRemedy()).find()
+        String combinedTreatmentText = (diagnosis.getVerifiedRemedy() != null ? diagnosis.getVerifiedRemedy() : "")
+                + " " + String.join(" ", diagnosis.getTreatmentSteps());
+        if (ANTIBIOTIC_PATTERN.matcher(combinedTreatmentText).find()
                 && diagnosis.getDrugWithdrawalPeriodDays() == 0) {
             warnings.add("Antibiotic remedy detected with 0-day withdrawal period; verify statutory withdrawal period before harvest.");
         }
