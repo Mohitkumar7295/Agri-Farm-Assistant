@@ -143,10 +143,7 @@ public class BatchAnalyticsService {
             feedLogs = feedLogRepository.findAllByEntityIdOrderByLoggedAtAsc(shed.getId());
         }
 
-        List<MortalityRecord> mortalities = new ArrayList<>(mortalityRepository.findAllByEntityIdOrderByLogDateAsc(batch.getId()));
-        for (PolycultureStock st : stocks) {
-            mortalities.addAll(mortalityRepository.findAllByEntityIdOrderByLogDateAsc(st.getId()));
-        }
+        List<MortalityRecord> mortalities = mortalityRepository.findAllByEntityIdOrderByLogDateAsc(batch.getId());
         List<ExpenseRecord> expenses = expenseRepository.findAllByBatchIdAndUserIdOrderByIncurredOnAsc(batch.getId(), userId);
 
         return assembleAnalytics(
