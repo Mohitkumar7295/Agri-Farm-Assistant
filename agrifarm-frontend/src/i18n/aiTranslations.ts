@@ -80,7 +80,7 @@ export const aiTranslations: Record<AiLanguage, AiContent> = {
       backHome: "Dashboard",
     },
     sidebar: {
-      newChatBtn: "+ New Chat",
+      newChatBtn: "New Chat",
       searchPlaceholder: "Search conversations...",
       contextHistoryHeading: "CONTEXT HISTORY",
       recentHeading: "RECENT CONVERSATIONS",

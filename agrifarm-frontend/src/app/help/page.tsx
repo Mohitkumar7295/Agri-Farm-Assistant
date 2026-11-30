@@ -439,7 +439,7 @@ export default function HelpSupportPage() {
               </p>
             </div>
 
-            <div className="hidden sm:flex items-center gap-3">
+            <div className="hidden lg:flex items-center gap-3">
               <button
                 onClick={toggleLanguage}
                 type="button"

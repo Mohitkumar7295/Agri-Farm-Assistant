@@ -548,7 +548,7 @@ export default function SettingsPage() {
             </div>
 
             {/* Language & Theme switches on desktop */}
-            <div className="hidden sm:flex items-center gap-3">
+            <div className="hidden lg:flex items-center gap-3">
               <button
                 onClick={toggleLanguage}
                 type="button"

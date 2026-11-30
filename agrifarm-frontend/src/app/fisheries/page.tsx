@@ -694,7 +694,7 @@ export default function FisheriesPage() {
               <button
                 onClick={toggleLanguage}
                 type="button"
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-300 text-xs font-bold text-[#0F5132] hover:bg-emerald-50 transition-colors"
+                className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-300 text-xs font-bold text-[#0F5132] hover:bg-emerald-50 transition-colors"
               >
                 <span>{lang === "en" ? "हिन्दी" : "English"}</span>
               </button>

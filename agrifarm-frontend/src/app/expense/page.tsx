@@ -1084,7 +1084,15 @@ export default function ExpensePage() {
                 >
                   <option value="all">{lang === "hi" ? "सभी श्रेणियां" : "All Categories"}</option>
                   <option value="feed">{lang === "hi" ? "आहार (Feed)" : "Feed"}</option>
-                  <option value="seed_chicks">{activeDomain === "fisheries" ? "मछली बीज" : "चूजे (DOC)"}</option>
+                  <option value="seed_chicks">
+                    {activeDomain === "fisheries"
+                      ? lang === "hi"
+                        ? "मछली बीज"
+                        : "Fish Seed"
+                      : lang === "hi"
+                      ? "चूजे (DOC)"
+                      : "DOC Chicks"}
+                  </option>
                   <option value="medicine_health">{lang === "hi" ? "स्वास्थ्य व दवा" : "Health & Meds"}</option>
                   <option value="energy_electricity">{lang === "hi" ? "बिजली व ईंधन" : "Energy & Fuel"}</option>
                   <option value="labor_management">{lang === "hi" ? "मजदूरी" : "Labor"}</option>
@@ -1234,7 +1242,15 @@ export default function ExpensePage() {
                     className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-emerald-800 bg-white dark:bg-[#071911] text-slate-900 dark:text-white"
                   >
                     <option value="feed">{lang === "hi" ? "आहार (Feed)" : "Feed"}</option>
-                    <option value="seed_chicks">{formDomain === "fisheries" ? "मछली बीज (Fingerlings)" : "चूजे (DOC Chicks)"}</option>
+                    <option value="seed_chicks">
+                      {formDomain === "fisheries"
+                        ? lang === "hi"
+                          ? "मछली बीज (Fingerlings)"
+                          : "Fish Seed (Fingerlings)"
+                        : lang === "hi"
+                        ? "चूजे (DOC Chicks)"
+                        : "DOC Chicks"}
+                    </option>
                     <option value="medicine_health">{lang === "hi" ? "दवा व स्वास्थ्य (Medicine)" : "Medicine & Health"}</option>
                     <option value="energy_electricity">{lang === "hi" ? "बिजली/डीजल (Energy)" : "Energy & Fuel"}</option>
                     <option value="labor_management">{lang === "hi" ? "मजदूरी (Labor)" : "Labor"}</option>

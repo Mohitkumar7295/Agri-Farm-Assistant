@@ -754,7 +754,7 @@ export default function PoultryPage() {
               <button
                 onClick={toggleLanguage}
                 type="button"
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-semibold text-[#0F5132] hover:bg-emerald-50 transition-colors"
+                className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-semibold text-[#0F5132] hover:bg-emerald-50 transition-colors"
               >
                 <Languages className="w-3.5 h-3.5" />
                 <span>{content.header.langToggle}</span>

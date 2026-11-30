@@ -132,7 +132,7 @@ export const fisheriesTranslations: Record<FisheriesLanguage, FisheriesContent> 
     batches: {
       title: "My Batches",
       totalLabel: "Total Batches",
-      addBatchBtn: "+ Add New Batch",
+      addBatchBtn: "Add New Batch",
       activeStatus: "Active",
       inactiveStatus: "Inactive",
       pondAreaLabel: "Pond Area",
@@ -248,7 +248,7 @@ export const fisheriesTranslations: Record<FisheriesLanguage, FisheriesContent> 
     batches: {
       title: "मेरे बैच",
       totalLabel: "कुल बैच",
-      addBatchBtn: "+ नया बैच जोड़ें",
+      addBatchBtn: "नया बैच जोड़ें",
       activeStatus: "सक्रिय",
       inactiveStatus: "निष्क्रिय",
       pondAreaLabel: "तालाब क्षेत्रफल",

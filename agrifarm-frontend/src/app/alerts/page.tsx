@@ -894,13 +894,13 @@ export default function AlertsPage() {
                       </div>
 
                       {/* Right: Actions */}
-                      <div className="flex sm:flex-col items-center sm:items-end justify-end gap-2 shrink-0 pt-2 sm:pt-0">
+                      <div className="flex flex-wrap sm:flex-col items-center sm:items-end justify-end gap-2 shrink-0 pt-2 sm:pt-0">
                         {!isResolved ? (
                           <>
                             <button
                               type="button"
                               onClick={() => handleResolveAlert(alert.id)}
-                              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#0F5132] hover:bg-[#15803d] text-white shadow-2xs transition-colors"
+                              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#0F5132] hover:bg-[#15803d] text-white shadow-2xs transition-colors whitespace-nowrap shrink-0"
                             >
                               {lang === "hi" ? "हल करें (Resolve)" : "Resolve"}
                             </button>
@@ -908,7 +908,7 @@ export default function AlertsPage() {
                               <button
                                 type="button"
                                 onClick={() => handleAcknowledgeAlert(alert.id)}
-                                className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-emerald-900/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-emerald-950/40 transition-colors"
+                                className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-emerald-900/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-emerald-950/40 transition-colors whitespace-nowrap shrink-0"
                               >
                                 {lang === "hi" ? "स्वीकार करें" : "Acknowledge"}
                               </button>
@@ -918,7 +918,7 @@ export default function AlertsPage() {
                           <button
                             type="button"
                             onClick={() => handleReopenAlert(alert.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-emerald-900/60 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-emerald-950/40 transition-colors"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-emerald-900/60 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-emerald-950/40 transition-colors whitespace-nowrap shrink-0"
                           >
                             <RotateCcw className="w-3 h-3" />
                             <span>{lang === "hi" ? "पुनः खोलें" : "Reopen"}</span>

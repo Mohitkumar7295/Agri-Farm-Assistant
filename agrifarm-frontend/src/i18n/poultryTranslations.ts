@@ -111,7 +111,7 @@ export const poultryTranslations: Record<PoultryLanguage, PoultryContent> = {
     header: {
       title: "Poultry Farming",
       subtitle: "AI-assisted poultry advisory, flock tracking, FCR, and farm management.",
-      addFlockBtn: "+ Add New Poultry Flock",
+      addFlockBtn: "Add New Poultry Flock",
       langToggle: "हिन्दी",
     },
     aiSection: {
@@ -124,7 +124,7 @@ export const poultryTranslations: Record<PoultryLanguage, PoultryContent> = {
       completedTitle: "Completed Flocks",
       emptyTitle: "No poultry flocks yet",
       emptySubtitle: "Add your first flock to start monitoring growth, feed, health, and production.",
-      emptyBtn: "+ Add New Poultry Flock",
+      emptyBtn: "Add New Poultry Flock",
       activeBadge: "Active",
       completedBadge: "Completed",
       categoryLabel: "Bird Category",
@@ -216,7 +216,7 @@ export const poultryTranslations: Record<PoultryLanguage, PoultryContent> = {
     header: {
       title: "कुक्कुट पालन",
       subtitle: "एआई-सहायता प्राप्त कुक्कुट सलाह, झुंड ट्रैकिंग, एफसीआर एवं फार्म प्रबंधन।",
-      addFlockBtn: "+ नया कुक्कुट झुंड जोड़ें",
+      addFlockBtn: "नया कुक्कुट झुंड जोड़ें",
       langToggle: "English",
     },
     aiSection: {
@@ -229,7 +229,7 @@ export const poultryTranslations: Record<PoultryLanguage, PoultryContent> = {
       completedTitle: "पूर्ण हो चुके झुंड",
       emptyTitle: "अभी तक कोई कुक्कुट झुंड नहीं है",
       emptySubtitle: "वृद्धि, आहार, स्वास्थ्य और उत्पादन की निगरानी शुरू करने के लिए अपना पहला झुंड जोड़ें।",
-      emptyBtn: "+ नया कुक्कुट झुंड जोड़ें",
+      emptyBtn: "नया कुक्कुट झुंड जोड़ें",
       activeBadge: "सक्रिय",
       completedBadge: "पूर्ण",
       categoryLabel: "पक्षी श्रेणी",

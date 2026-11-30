@@ -97,7 +97,11 @@ export function ChatContextSelectors({
 
   const handleSelectMode = (mode: "general" | "batch") => {
     onModeChange(mode);
-    if (mode === "batch" && !selectedBatchId) {
+    const hasDomainBatches =
+      selectedDomain === "fisheries"
+        ? fisheriesBatches.length > 0
+        : poultryBatches.length > 0;
+    if (mode === "batch" && !selectedBatchId && hasDomainBatches) {
       setOpenMenu("batch");
     } else {
       setOpenMenu(null);
@@ -161,7 +165,7 @@ export function ChatContextSelectors({
         {openMenu === "domain" && (
           <div
             role="listbox"
-            className="absolute bottom-full left-0 mb-2 w-52 rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 z-50"
+            className="absolute bottom-full left-0 mb-14 w-52 rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 z-50"
           >
             <button
               type="button"
@@ -230,7 +234,7 @@ export function ChatContextSelectors({
         {openMenu === "mode" && (
           <div
             role="listbox"
-            className="absolute bottom-full left-0 mb-2 w-64 rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 z-50"
+            className="absolute bottom-full left-0 mb-14 w-64 rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 z-50"
           >
             <button
               type="button"
@@ -315,7 +319,7 @@ export function ChatContextSelectors({
             {openMenu === "batch" && (
               <div
                 role="listbox"
-                className="absolute bottom-full left-0 mb-2 w-72 sm:w-80 max-w-[calc(100vw-2rem)] max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 z-50"
+                className="absolute bottom-full left-0 mb-14 w-72 sm:w-80 max-w-[calc(100vw-2rem)] max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 z-50"
               >
                 {selectedDomain === "fisheries" ? (
                   fisheriesBatches.length === 0 ? (
@@ -400,6 +404,14 @@ export function ChatContextSelectors({
           </div>
         </>
       )}
+
+      {selectedMode === "batch" &&
+        ((selectedDomain === "fisheries" && fisheriesBatches.length === 0) ||
+          (selectedDomain === "poultry" && poultryBatches.length === 0)) && (
+          <div className="w-full text-[11px] text-amber-700 bg-amber-50/80 border border-amber-200/80 rounded-lg px-2.5 py-1 mt-1">
+            {labels.noBatches}
+          </div>
+        )}
     </div>
   );
 }

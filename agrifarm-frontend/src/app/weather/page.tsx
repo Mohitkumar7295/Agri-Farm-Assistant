@@ -167,19 +167,29 @@ export default function WeatherPage() {
         const backendBase = process.env.NEXT_PUBLIC_API_URL
           ? process.env.NEXT_PUBLIC_API_URL.replace(/\/api\/v1\/?$/, "")
           : "http://localhost:8080";
+        const token = typeof window !== "undefined" ? localStorage.getItem("agrifarm_jwt") : null;
 
         const url = `${backendBase}/api/weather?latitude=${lat}&longitude=${lng}`;
         const response = await fetch(url, {
           method: "GET",
-          headers: { Accept: "application/json" },
+          headers: {
+            Accept: "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
         });
 
         if (!response.ok) {
           throw new Error(`Weather service returned HTTP ${response.status}`);
         }
 
-        const data: FarmWeatherData = await response.json();
+        const rawJson = await response.json();
+        const data: FarmWeatherData = rawJson?.data ?? rawJson;
+        if (data == null || typeof data.temperature !== "number") {
+          throw new Error("Invalid weather telemetry payload");
+        }
+
         setWeather(data);
+        setErrorMessage(null);
         setLastRefreshed(new Date());
 
         try {
@@ -189,22 +199,11 @@ export default function WeatherPage() {
         }
       } catch (err) {
         console.error("Failed to load farm weather:", err);
-        // Fallback intelligent simulated baseline for demonstration if offline
-        const fallback: FarmWeatherData = {
-          latitude: lat,
-          longitude: lng,
-          temperature: 28.5,
-          humidity: 62,
-          windSpeed: 11.2,
-          weatherCode: 2,
-          weatherCondition: "Partly Cloudy",
-          maxTemperature: 33.0,
-          minTemperature: 22.4,
-          precipitation: 0.0,
-          timestamp: new Date().toISOString(),
-        };
-        setWeather(fallback);
-        setLastRefreshed(new Date());
+        setErrorMessage(
+          lang === "hi"
+            ? "लाइव मौसम डेटा लोड करने में समस्या आई। कृपया पुनः प्रयास करें।"
+            : "Unable to load live weather telemetry. Please check your connection and retry."
+        );
       } finally {
         setIsLoading(false);
       }
@@ -693,6 +692,24 @@ export default function WeatherPage() {
 
         {/* Page Body Container */}
         <div className="flex-1 p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl w-full mx-auto">
+          {errorMessage && (
+            <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-red-800 dark:text-red-200">
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{errorMessage}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => customLat != null && customLng != null && fetchWeather(customLat, customLng, true)}
+                disabled={isLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+                <span>{lang === "hi" ? "पुनः प्रयास करें" : "Retry"}</span>
+              </button>
+            </div>
+          )}
+
           {/* Hero Weather Station Header Banner */}
           <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-emerald-900 via-[#0a3a24] to-emerald-950 text-white shadow-xl relative overflow-hidden border border-emerald-800/40">
             <div className="absolute right-0 top-0 bottom-0 w-2/5 opacity-10 bg-radial from-white to-transparent pointer-events-none" />
@@ -717,16 +734,30 @@ export default function WeatherPage() {
 
                 <div className="flex items-baseline gap-3 mt-3">
                   <span className="text-5xl sm:text-6xl font-black tracking-tight text-white">
-                    {weather?.temperature != null ? Math.round(weather.temperature) : "--"}
+                    {isLoading && !weather
+                      ? "..."
+                      : weather?.temperature != null
+                      ? Math.round(weather.temperature)
+                      : "--"}
                   </span>
                   <span className="text-2xl font-bold text-emerald-300">°C</span>
                   <div className="ml-2 pl-3 border-l border-white/20">
                     <p className="text-base sm:text-lg font-bold text-emerald-100">
-                      {weather ? getWeatherDescription(weather.weatherCode, lang) : "Partly Cloudy"}
+                      {isLoading && !weather
+                        ? lang === "hi"
+                          ? "लोड हो रहा है..."
+                          : "Loading weather..."
+                        : weather
+                        ? getWeatherDescription(weather.weatherCode, lang)
+                        : lang === "hi"
+                        ? "डेटा उपलब्ध नहीं"
+                        : "Unavailable"}
                     </p>
                     <p className="text-xs text-emerald-200/80 mt-0.5">
-                      {lang === "hi" ? "अधिकतम" : "High"}: {weather?.maxTemperature ? Math.round(weather.maxTemperature) : "--"}°C •{" "}
-                      {lang === "hi" ? "न्यूनतम" : "Low"}: {weather?.minTemperature ? Math.round(weather.minTemperature) : "--"}°C
+                      {lang === "hi" ? "अधिकतम" : "High"}:{" "}
+                      {weather?.maxTemperature != null ? Math.round(weather.maxTemperature) : "--"}°C •{" "}
+                      {lang === "hi" ? "न्यूनतम" : "Low"}:{" "}
+                      {weather?.minTemperature != null ? Math.round(weather.minTemperature) : "--"}°C
                     </p>
                   </div>
                 </div>

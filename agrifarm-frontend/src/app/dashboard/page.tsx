@@ -738,7 +738,7 @@ export default function DashboardPage() {
                 onClick={toggleLanguage}
                 type="button"
                 aria-label={content.header.langToggleLabel}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-emerald-900/50 bg-white dark:bg-[#0c241a]/60 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors shadow-2xs"
+                className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-emerald-900/50 bg-white dark:bg-[#0c241a]/60 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors shadow-2xs"
               >
                 <Languages className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span>{lang === "en" ? "हिन्दी" : "English"}</span>
@@ -749,7 +749,7 @@ export default function DashboardPage() {
                 onClick={toggleTheme}
                 type="button"
                 aria-label={content.header.themeToggleLabel}
-                className="hidden sm:inline-flex p-2 rounded-xl border border-slate-200 dark:border-emerald-900/50 bg-white dark:bg-[#0c241a]/60 text-slate-700 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors shadow-2xs"
+                className="hidden lg:inline-flex p-2 rounded-xl border border-slate-200 dark:border-emerald-900/50 bg-white dark:bg-[#0c241a]/60 text-slate-700 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors shadow-2xs"
               >
                 {darkMode ? (
                   <Sun className="w-4 h-4 text-amber-400" />
