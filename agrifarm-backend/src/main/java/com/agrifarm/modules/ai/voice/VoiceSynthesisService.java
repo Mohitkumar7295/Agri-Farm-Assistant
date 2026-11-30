@@ -15,7 +15,9 @@ public class VoiceSynthesisService {
      * Normalizes advisory markdown/citations into clean spoken text and SSML for client TTS playback.
      */
     public SynthesisResult prepareForPlayback(String advisoryText, String language) {
-        String lang = "hi".equalsIgnoreCase(language) ? "hi-IN" : "en-IN";
+        boolean hasDevanagari = StringUtils.hasText(advisoryText)
+                && advisoryText.codePoints().anyMatch(cp -> cp >= 0x0900 && cp <= 0x097F);
+        String lang = ("hi".equalsIgnoreCase(language) || hasDevanagari) ? "hi-IN" : "en-IN";
         if (!StringUtils.hasText(advisoryText)) {
             return SynthesisResult.builder()
                     .spokenText("")

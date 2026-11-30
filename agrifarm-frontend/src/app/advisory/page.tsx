@@ -25,6 +25,7 @@ import {
   Folder,
   FolderOpen,
   Check,
+  Copy,
   ArrowLeft,
   AlertTriangle,
   Languages,
@@ -122,6 +123,7 @@ export default function AiAssistantPage() {
   const [isListening, setIsListening] = useState<boolean>(false);
   const [autoSpeakVoice, setAutoSpeakVoice] = useState<boolean>(true);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [attachedFileNotice, setAttachedFileNotice] = useState<string>("");
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string>("");
@@ -131,6 +133,7 @@ export default function AiAssistantPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<{ stop?: () => void } | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const speechSessionRef = useRef<number>(0);
 
   // Load initial settings, batches, and conversation history
   useEffect(() => {
@@ -1058,15 +1061,85 @@ export default function AiAssistantPage() {
     }
   };
 
+  // Copy AI chat message cleanly to clipboard
+  const handleCopyMessage = async (text: string, messageId: string) => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMessageId(messageId);
+      setTimeout(() => {
+        setCopiedMessageId((prev) => (prev === messageId ? null : prev));
+      }, 2000);
+    } catch {
+      // ignore clipboard denial
+    }
+  };
+
   // Stop active TTS playback
   const stopSpeaking = () => {
+    speechSessionRef.current += 1;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
     setSpeakingMessageId(null);
   };
 
-  // Text-to-Speech (TTS) playback using backend VoiceSynthesisService + Web Speech Synthesis
+  // Load browser speech synthesis voices (handles Chrome/Edge async voice loading)
+  const loadSpeechVoices = (): Promise<SpeechSynthesisVoice[]> => {
+    return new Promise((resolve) => {
+      const existing = window.speechSynthesis.getVoices();
+      if (existing.length > 0) {
+        resolve(existing);
+        return;
+      }
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve(window.speechSynthesis.getVoices());
+      };
+      window.speechSynthesis.onvoiceschanged = done;
+      setTimeout(done, 500);
+    });
+  };
+
+  // Split long spoken text into ~180-char sentence chunks so Chrome/Edge TTS never cuts off Hindi/English audio
+  const chunkTextForSpeech = (text: string, maxLen = 180): string[] => {
+    const sentences = text
+      .split(/(?<=[।.!?])\s+|\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const chunks: string[] = [];
+    let current = "";
+    for (const s of sentences) {
+      if ((current + " " + s).trim().length <= maxLen) {
+        current = (current + " " + s).trim();
+      } else {
+        if (current) chunks.push(current);
+        if (s.length <= maxLen) {
+          current = s;
+        } else {
+          // Split overly long clause on commas or spaces
+          const words = s.split(/\s+/);
+          let part = "";
+          for (const w of words) {
+            if ((part + " " + w).trim().length <= maxLen) {
+              part = (part + " " + w).trim();
+            } else {
+              if (part) chunks.push(part);
+              part = w;
+            }
+          }
+          current = part;
+        }
+      }
+    }
+    if (current) chunks.push(current);
+    return chunks;
+  };
+
+  // Text-to-Speech (TTS) playback using backend VoiceSynthesisService + chunked Web Speech Synthesis
   const speakAiResponse = async (rawText: string, messageId: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
 
@@ -1076,14 +1149,18 @@ export default function AiAssistantPage() {
     }
 
     stopSpeaking();
+    const sessionId = speechSessionRef.current;
     setSpeakingMessageId(messageId);
+
+    const containsDevanagari = /[\u0900-\u097F]/.test(rawText);
+    const effectiveLang = containsDevanagari ? "hi" : lang;
 
     let spokenText = rawText
       .replace(/\[[^\]]*\]/g, "")
       .replace(/[*_`#>•·]/g, " ")
       .replace(/\s+/g, " ")
       .trim();
-    let languageCode = lang === "hi" ? "hi-IN" : "en-IN";
+    let languageCode = effectiveLang === "hi" ? "hi-IN" : "en-IN";
 
     try {
       const apiBase =
@@ -1095,7 +1172,7 @@ export default function AiAssistantPage() {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ text: rawText, language: lang }),
+        body: JSON.stringify({ text: rawText, language: effectiveLang }),
       });
       if (res.ok) {
         const body = await res.json();
@@ -1106,24 +1183,57 @@ export default function AiAssistantPage() {
       // use normalized spokenText locally
     }
 
-    if (!spokenText) {
+    if (!spokenText || speechSessionRef.current !== sessionId) {
+      if (speechSessionRef.current === sessionId) setSpeakingMessageId(null);
+      return;
+    }
+
+    const voices = await loadSpeechVoices();
+    if (speechSessionRef.current !== sessionId) return;
+
+    const isHindiSpeech = languageCode.toLowerCase().startsWith("hi") || /[\u0900-\u097F]/.test(spokenText);
+    if (isHindiSpeech) {
+      languageCode = "hi-IN";
+    }
+
+    const matchedVoice = isHindiSpeech
+      ? voices.find((v) => v.lang.toLowerCase().replace("_", "-") === "hi-in") ||
+        voices.find((v) => v.lang.toLowerCase().startsWith("hi")) ||
+        voices.find((v) => /hindi|हिन्दी|swara|hemant|kalpana/i.test(v.name))
+      : voices.find((v) => v.lang.toLowerCase().replace("_", "-") === "en-in") ||
+        voices.find((v) => v.lang.toLowerCase().startsWith("en"));
+
+    const chunks = chunkTextForSpeech(spokenText);
+    if (chunks.length === 0) {
       setSpeakingMessageId(null);
       return;
     }
 
-    const utterance = new SpeechSynthesisUtterance(spokenText);
-    utterance.lang = languageCode;
-    utterance.rate = 0.98;
-    const voices = window.speechSynthesis.getVoices();
-    const matchedVoice =
-      voices.find((v) => v.lang.toLowerCase() === languageCode.toLowerCase()) ||
-      voices.find((v) => v.lang.toLowerCase().startsWith(lang === "hi" ? "hi" : "en"));
-    if (matchedVoice) {
-      utterance.voice = matchedVoice;
-    }
-    utterance.onend = () => setSpeakingMessageId(null);
-    utterance.onerror = () => setSpeakingMessageId(null);
-    window.speechSynthesis.speak(utterance);
+    const speakNextChunk = (idx: number) => {
+      if (speechSessionRef.current !== sessionId || idx >= chunks.length) {
+        if (speechSessionRef.current === sessionId) {
+          setSpeakingMessageId(null);
+        }
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunks[idx]);
+      utterance.lang = languageCode;
+      utterance.rate = isHindiSpeech ? 0.95 : 0.98;
+      if (matchedVoice) {
+        utterance.voice = matchedVoice;
+      }
+      utterance.onend = () => speakNextChunk(idx + 1);
+      utterance.onerror = () => {
+        if (speechSessionRef.current === sessionId) {
+          setSpeakingMessageId(null);
+        }
+      };
+      window.speechSynthesis.resume();
+      window.speechSynthesis.speak(utterance);
+    };
+
+    // Short delay after cancel() prevents Chrome from dropping the first utterance
+    setTimeout(() => speakNextChunk(0), 50);
   };
 
   // Voice dictation & hands-free Voice Chat (Web Speech API + MediaRecorder -> /ai/voice/transcribe fallback)
@@ -1908,23 +2018,44 @@ export default function AiAssistantPage() {
                               </div>
                             )}
                             <div className="mt-1.5 flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => speakAiResponse(msg.text, msg.id)}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-[#0F5132] transition-colors"
-                              >
-                                {speakingMessageId === msg.id ? (
-                                  <>
-                                    <Square className="w-3 h-3 fill-current" />
-                                    <span>{lang === "hi" ? "रोकें" : "Stop"}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Volume2 className="w-3.5 h-3.5" />
-                                    <span>{lang === "hi" ? "सुनें" : "Listen"}</span>
-                                  </>
-                                )}
-                              </button>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => speakAiResponse(msg.text, msg.id)}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-[#0F5132] transition-colors"
+                                >
+                                  {speakingMessageId === msg.id ? (
+                                    <>
+                                      <Square className="w-3 h-3 fill-current" />
+                                      <span>{lang === "hi" ? "रोकें" : "Stop"}</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Volume2 className="w-3.5 h-3.5" />
+                                      <span>{lang === "hi" ? "सुनें" : "Listen"}</span>
+                                    </>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyMessage(msg.text, msg.id)}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-[#0F5132] transition-colors"
+                                >
+                                  {copiedMessageId === msg.id ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-emerald-600" />
+                                      <span className="text-emerald-700">
+                                        {lang === "hi" ? "कॉपी हो गया" : "Copied"}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" />
+                                      <span>{lang === "hi" ? "कॉपी करें" : "Copy"}</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
                               <span className="text-[10px] text-slate-400">
                                 {msg.timestamp}
                               </span>
