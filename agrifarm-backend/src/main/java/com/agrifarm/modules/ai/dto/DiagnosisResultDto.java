@@ -27,6 +27,7 @@ public class DiagnosisResultDto {
     private String domain;
     private String language;
     private String imageUrl;
+    private java.util.UUID conversationId;
 
     @Builder.Default
     private List<String> observedSymptoms = new ArrayList<>();

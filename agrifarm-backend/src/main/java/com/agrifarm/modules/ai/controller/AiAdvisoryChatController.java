@@ -21,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -84,9 +85,10 @@ public class AiAdvisoryChatController {
                 ? response.getCitations().stream().map(PgVectorKnowledgeRetriever.CitedKnowledge::getCitationLabel).toList()
                 : List.of();
 
-        persistConversation(tenantId, query, response, verified, warnings);
+        UUID savedConversationId = persistConversation(tenantId, query, response, verified, warnings);
 
         Map<String, Object> data = new java.util.HashMap<>();
+        data.put("conversationId", savedConversationId != null ? savedConversationId.toString() : null);
         data.put("agent", specialist.getAgentName());
         data.put("protocol", specialist.getProtocolName());
         data.put("answer", response.getAnswer());
@@ -168,6 +170,39 @@ public class AiAdvisoryChatController {
                 messageRepository.findByConversationIdOrderByCreatedAtAsc(conversationId)));
     }
 
+    @PatchMapping("/conversations/{conversationId}")
+    public ResponseEntity<ApiResponse<AiConversationHistory>> renameConversation(
+            @PathVariable UUID conversationId,
+            @RequestBody Map<String, String> payload
+    ) {
+        UUID userId = TenantContextHolder.getTenantId();
+        if (userId == null) {
+            throw new SecurityException("Authentication required");
+        }
+        AiConversationHistory history = conversationRepository.findByIdAndUserId(conversationId, userId)
+                .orElseThrow(() -> new IllegalArgumentException("Conversation not found for user"));
+        String title = payload.getOrDefault("title", "").trim();
+        if (!title.isEmpty()) {
+            history.setTitle(title.length() > 120 ? title.substring(0, 120) : title);
+            history = conversationRepository.save(history);
+        }
+        return ResponseEntity.ok(ApiResponse.success("Conversation updated", history));
+    }
+
+    @Transactional
+    @DeleteMapping("/conversations/{conversationId}")
+    public ResponseEntity<ApiResponse<Void>> deleteConversation(@PathVariable UUID conversationId) {
+        UUID userId = TenantContextHolder.getTenantId();
+        if (userId == null) {
+            throw new SecurityException("Authentication required");
+        }
+        AiConversationHistory history = conversationRepository.findByIdAndUserId(conversationId, userId)
+                .orElseThrow(() -> new IllegalArgumentException("Conversation not found for user"));
+        messageRepository.deleteByConversationId(conversationId);
+        conversationRepository.delete(history);
+        return ResponseEntity.ok(ApiResponse.success("Conversation deleted", null));
+    }
+
     @PostMapping(value = "/vision/diagnose", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<DiagnosisResultDto>> diagnoseImage(
             @RequestPart("file") MultipartFile file,
@@ -179,7 +214,10 @@ public class AiAdvisoryChatController {
     ) {
         UUID tenantId = TenantContextHolder.getTenantId();
         DiagnosisResultDto result = diseaseVisionService.diagnose(file, entityType, entityId, notes, language);
-        persistVisionDiagnosis(tenantId, conversationId, entityType, notes, result);
+        UUID savedConvId = persistVisionDiagnosis(tenantId, conversationId, entityType, entityId, notes, result);
+        if (result != null && savedConvId != null) {
+            result.setConversationId(savedConvId);
+        }
         return ResponseEntity.ok(ApiResponse.success("Disease diagnosis completed", result));
     }
 
@@ -206,7 +244,7 @@ public class AiAdvisoryChatController {
         emitter.send(SseEmitter.event().name(eventName).data(data));
     }
 
-    private void persistConversation(
+    private UUID persistConversation(
             UUID userId,
             ChatQueryDto query,
             AiSpecialist.SpecialistResponse response,
@@ -214,7 +252,7 @@ public class AiAdvisoryChatController {
             List<String> warnings
     ) {
         if (userId == null) {
-            return;
+            return null;
         }
         try {
             AiConversationHistory history = query.getConversationId() != null
@@ -222,6 +260,7 @@ public class AiAdvisoryChatController {
                             .orElseGet(() -> createHistory(userId, query, response.getProtocol()))
                     : createHistory(userId, query, response.getProtocol());
 
+            history.setUpdatedAt(java.time.Instant.now());
             AiConversationHistory savedHistory = conversationRepository.save(history);
 
             messageRepository.save(AiMessage.builder()
@@ -243,20 +282,23 @@ public class AiAdvisoryChatController {
                     .verified(verified)
                     .verificationWarnings(warnings != null && !warnings.isEmpty() ? String.join("; ", warnings) : null)
                     .build());
+            return savedHistory.getId();
         } catch (Exception ex) {
             log.warn("Failed to persist AI conversation history: {}", ex.getMessage());
+            return null;
         }
     }
 
-    private void persistVisionDiagnosis(
+    private UUID persistVisionDiagnosis(
             UUID userId,
             UUID conversationId,
             String entityType,
+            UUID entityId,
             String notes,
             DiagnosisResultDto result
     ) {
         if (userId == null || result == null) {
-            return;
+            return null;
         }
         try {
             String domain = entityType != null ? entityType.trim().toUpperCase() : "FISHERIES";
@@ -267,16 +309,21 @@ public class AiAdvisoryChatController {
                     ? conversationRepository.findByIdAndUserId(conversationId, userId)
                             .orElseGet(() -> AiConversationHistory.builder()
                                     .userId(userId)
+                                    .pondId("FISHERIES".equals(domain) ? entityId : null)
+                                    .shedId("POULTRY".equals(domain) ? entityId : null)
                                     .domain(domain)
                                     .title(userPrompt)
                                     .language(result.getLanguage() != null ? result.getLanguage() : "en")
                                     .build())
                     : AiConversationHistory.builder()
                             .userId(userId)
+                            .pondId("FISHERIES".equals(domain) ? entityId : null)
+                            .shedId("POULTRY".equals(domain) ? entityId : null)
                             .domain(domain)
                             .title(userPrompt)
                             .language(result.getLanguage() != null ? result.getLanguage() : "en")
                             .build();
+            history.setUpdatedAt(java.time.Instant.now());
             AiConversationHistory savedHistory = conversationRepository.save(history);
 
             messageRepository.save(AiMessage.builder()
@@ -298,8 +345,10 @@ public class AiAdvisoryChatController {
                             ? String.join("; ", result.getVerificationWarnings())
                             : null)
                     .build());
+            return savedHistory.getId();
         } catch (Exception ex) {
             log.warn("Failed to persist vision diagnosis history: {}", ex.getMessage());
+            return null;
         }
     }
 
@@ -307,11 +356,24 @@ public class AiAdvisoryChatController {
         String title = query.getQuery().length() > 80
                 ? query.getQuery().substring(0, 80) + "..."
                 : query.getQuery();
+        UUID pondId = query.getPondId();
+        UUID shedId = query.getShedId();
+        if (pondId == null && shedId == null && query.getBatchContext() != null && query.getBatchContext().get("batchId") != null) {
+            try {
+                UUID batchUuid = UUID.fromString(String.valueOf(query.getBatchContext().get("batchId")));
+                if ("poultry".equalsIgnoreCase(query.getDomain())) {
+                    shedId = batchUuid;
+                } else {
+                    pondId = batchUuid;
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
         return AiConversationHistory.builder()
                 .userId(userId)
                 .farmId(query.getFarmId())
-                .pondId(query.getPondId())
-                .shedId(query.getShedId())
+                .pondId(pondId)
+                .shedId(shedId)
                 .domain(domain)
                 .title(title)
                 .language(query.getLanguage() != null ? query.getLanguage() : "en")

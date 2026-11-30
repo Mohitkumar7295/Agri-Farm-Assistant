@@ -9,4 +9,6 @@ import java.util.UUID;
 public interface AiMessageRepository extends JpaRepository<AiMessage, UUID> {
 
     List<AiMessage> findByConversationIdOrderByCreatedAtAsc(UUID conversationId);
+
+    void deleteByConversationId(UUID conversationId);
 }

@@ -20,10 +20,16 @@ import {
   Camera,
   ShieldCheck,
   ClipboardList,
+  Trash2,
+  Pencil,
+  Folder,
+  FolderOpen,
+  Check,
   ArrowLeft,
   AlertTriangle,
   Languages,
 } from "lucide-react";
+import { FormattedAiResponse } from "@/components/ai/FormattedAiResponse";
 import { FisheriesBatch } from "@/types/fisheries";
 import { PoultryBatch } from "@/data/defaultPoultryData";
 import { fetchLiveFarmData } from "@/lib/api-client";
@@ -71,13 +77,16 @@ interface ChatMessage {
 
 interface ChatConversation {
   id: string;
+  backendId?: string;
   title: string;
   domain: "fisheries" | "poultry";
   mode: "general" | "batch";
   batchId?: string;
+  batchName?: string;
   updatedAt: string;
   createdAt: number;
   messages: ChatMessage[];
+  messagesLoaded?: boolean;
 }
 
 export default function AiAssistantPage() {
@@ -103,6 +112,9 @@ export default function AiAssistantPage() {
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
+  const [editingConvId, setEditingConvId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState<string>("");
 
   // Input & state
   const [inputMessage, setInputMessage] = useState<string>("");
@@ -171,23 +183,67 @@ export default function AiAssistantPage() {
       }
     });
 
-    // 4. Load conversations history
+    // 4. Load conversations history (local + live PostgreSQL sync)
+    let localConvs: ChatConversation[] = [];
     const savedConv = localStorage.getItem("agrifarm_ai_conversations");
     if (savedConv) {
       try {
         const parsed = JSON.parse(savedConv);
-        const normalized: ChatConversation[] = parsed.map((c: any) => ({
+        localConvs = parsed.map((c: ChatConversation) => ({
           ...c,
           createdAt: typeof c.createdAt === "number" ? c.createdAt : Date.now(),
         }));
-        setConversations(normalized);
-        if (normalized.length > 0) {
-          setActiveConversationId(normalized[0].id);
+        setConversations(localConvs);
+        if (localConvs.length > 0) {
+          setActiveConversationId(localConvs[0].id);
         }
       } catch (e) {
         console.error("Failed to load conversations:", e);
       }
     }
+
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+    fetch(`${apiBase}/ai/conversations`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        const remoteList = Array.isArray(body?.data) ? body.data : [];
+        if (remoteList.length === 0) return;
+
+        setConversations((prev) => {
+          const existingByBackendId = new Set(
+            prev.map((c) => c.backendId || c.id)
+          );
+          const merged = [...prev];
+          for (const rc of remoteList) {
+            if (!rc?.id || existingByBackendId.has(rc.id)) continue;
+            const rawDomain = String(rc.domain || "").toLowerCase();
+            const convDomain: "fisheries" | "poultry" =
+              rawDomain.includes("poultry") || rawDomain.includes("cari") || rc.shedId
+                ? "poultry"
+                : "fisheries";
+            const batchUuid = rc.pondId || rc.shedId || undefined;
+            const ts = rc.updatedAt ? new Date(rc.updatedAt) : new Date();
+            merged.push({
+              id: rc.id,
+              backendId: rc.id,
+              title: rc.title || (convDomain === "poultry" ? "Poultry Chat" : "Fisheries Chat"),
+              domain: convDomain,
+              mode: batchUuid ? "batch" : "general",
+              batchId: batchUuid,
+              updatedAt: ts.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+              createdAt: rc.createdAt ? new Date(rc.createdAt).getTime() : ts.getTime(),
+              messages: [],
+              messagesLoaded: false,
+            });
+          }
+          merged.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          localStorage.setItem("agrifarm_ai_conversations", JSON.stringify(merged));
+          return merged;
+        });
+      })
+      .catch(() => {});
   }, []);
 
   const content: AiContent = aiTranslations[lang];
@@ -338,27 +394,50 @@ export default function AiAssistantPage() {
     }
   };
 
-  // Start New Chat
-  const handleStartNewChat = () => {
+  // Start New Chat (in current domain/mode/batch)
+  const handleStartNewChat = (overrideBatch?: {
+    domain: "fisheries" | "poultry";
+    batchId: string;
+    batchName: string;
+  }) => {
+    const targetDomain = overrideBatch ? overrideBatch.domain : selectedDomain;
+    const targetMode = overrideBatch ? "batch" : selectedMode;
+    const targetBatchId = overrideBatch
+      ? overrideBatch.batchId
+      : targetDomain === "fisheries"
+      ? selectedFisheriesBatchId
+      : selectedPoultryBatchId;
+    const targetBatchName = overrideBatch ? overrideBatch.batchName : currentBatchName;
+
+    if (overrideBatch) {
+      setSelectedDomain(overrideBatch.domain);
+      setSelectedMode("batch");
+      if (overrideBatch.domain === "fisheries") {
+        setSelectedFisheriesBatchId(overrideBatch.batchId);
+      } else {
+        setSelectedPoultryBatchId(overrideBatch.batchId);
+      }
+      setExpandedProjectIds((prev) => ({ ...prev, [overrideBatch.batchId]: true }));
+    }
+
     const newId = "conv-" + Date.now();
     const newConv: ChatConversation = {
       id: newId,
       title:
-        selectedMode === "batch"
-          ? `${currentBatchName} Consultation`
-          : `${selectedDomain === "fisheries" ? "Fisheries" : "Poultry"} Advisory`,
-      domain: selectedDomain,
-      mode: selectedMode,
-      batchId:
-        selectedDomain === "fisheries"
-          ? selectedFisheriesBatchId
-          : selectedPoultryBatchId,
+        targetMode === "batch" && targetBatchName
+          ? `${targetBatchName.split(" - ")[0]} · ${lang === "hi" ? "बैच चैट" : "Batch Chat"}`
+          : `${targetDomain === "fisheries" ? "Fisheries" : "Poultry"} Advisory`,
+      domain: targetDomain,
+      mode: targetMode,
+      batchId: targetMode === "batch" ? targetBatchId : undefined,
+      batchName: targetMode === "batch" ? targetBatchName : undefined,
       updatedAt: new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
       }),
       createdAt: Date.now(),
       messages: [],
+      messagesLoaded: true,
     };
 
     const updated = [newConv, ...conversations];
@@ -368,19 +447,145 @@ export default function AiAssistantPage() {
     setMobileMenuOpen(false);
   };
 
-  // Helper to save conversation messages
+  // Select a conversation & lazy-load messages from PostgreSQL if needed
+  const handleSelectConversation = async (conv: ChatConversation) => {
+    setActiveConversationId(conv.id);
+    setSelectedDomain(conv.domain);
+    setSelectedMode(conv.mode);
+    if (conv.mode === "batch" && conv.batchId) {
+      if (conv.domain === "fisheries") {
+        setSelectedFisheriesBatchId(conv.batchId);
+      } else {
+        setSelectedPoultryBatchId(conv.batchId);
+      }
+      setExpandedProjectIds((prev) => ({ ...prev, [conv.batchId!]: true }));
+    }
+    setMobileMenuOpen(false);
+
+    const backendId = conv.backendId || (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(conv.id) ? conv.id : null);
+    if (backendId && conv.messages.length === 0 && !conv.messagesLoaded) {
+      try {
+        const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+        const token = localStorage.getItem("agrifarm_jwt");
+        const res = await fetch(`${apiBase}/ai/conversations/${backendId}/messages`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        if (res.ok) {
+          const body = await res.json();
+          const rows = Array.isArray(body?.data) ? body.data : [];
+          const loadedMsgs: ChatMessage[] = rows.map(
+            (m: {
+              id: string;
+              role: string;
+              content: string;
+              createdAt?: string;
+              protocolCitation?: string;
+              verified?: boolean;
+            }) => ({
+              id: m.id,
+              sender: m.role === "USER" ? "user" : "ai",
+              text: m.content,
+              timestamp: m.createdAt
+                ? new Date(m.createdAt).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "",
+              domain: conv.domain,
+              mode: conv.mode,
+              batchName: conv.batchName,
+              citation: m.protocolCitation,
+              isWarning: m.verified === false,
+            })
+          );
+          setConversations((prev) => {
+            const next = prev.map((c) =>
+              c.id === conv.id ? { ...c, messages: loadedMsgs, messagesLoaded: true } : c
+            );
+            localStorage.setItem("agrifarm_ai_conversations", JSON.stringify(next));
+            return next;
+          });
+        }
+      } catch {
+        // ignore network hiccup
+      }
+    }
+  };
+
+  // Delete conversation locally and from PostgreSQL
+  const handleDeleteConversation = async (conv: ChatConversation, e: React.MouseEvent) => {
+    e.stopPropagation();
+    stopSpeaking();
+
+    const remaining = conversations.filter((c) => c.id !== conv.id);
+    setConversations(remaining);
+    localStorage.setItem("agrifarm_ai_conversations", JSON.stringify(remaining));
+    if (activeConversationId === conv.id) {
+      setActiveConversationId(remaining[0]?.id || "");
+    }
+
+    const backendId = conv.backendId || (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(conv.id) ? conv.id : null);
+    if (backendId) {
+      try {
+        const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+        const token = localStorage.getItem("agrifarm_jwt");
+        await fetch(`${apiBase}/ai/conversations/${backendId}`, {
+          method: "DELETE",
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+      } catch {
+        // already removed locally
+      }
+    }
+  };
+
+  // Rename conversation locally and in PostgreSQL
+  const handleRenameConversation = async (conv: ChatConversation) => {
+    const trimmed = editingTitle.trim();
+    setEditingConvId(null);
+    if (!trimmed || trimmed === conv.title) return;
+
+    setConversations((prev) => {
+      const next = prev.map((c) => (c.id === conv.id ? { ...c, title: trimmed } : c));
+      localStorage.setItem("agrifarm_ai_conversations", JSON.stringify(next));
+      return next;
+    });
+
+    const backendId = conv.backendId || (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(conv.id) ? conv.id : null);
+    if (backendId) {
+      try {
+        const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+        const token = localStorage.getItem("agrifarm_jwt");
+        await fetch(`${apiBase}/ai/conversations/${backendId}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ title: trimmed }),
+        });
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  // Helper to save conversation messages & sync backendId
   const updateConversationMessages = (
     convId: string,
     newMessages: ChatMessage[],
-    titleUpdate?: string
+    titleUpdate?: string,
+    backendId?: string
   ) => {
     setConversations((prev) => {
       const updated = prev.map((c) => {
         if (c.id === convId) {
           return {
             ...c,
+            backendId: backendId || c.backendId,
             title: titleUpdate || c.title,
             messages: newMessages,
+            messagesLoaded: true,
             updatedAt: new Date().toLocaleTimeString([], {
               hour: "2-digit",
               minute: "2-digit",
@@ -602,26 +807,42 @@ export default function AiAssistantPage() {
 
     if (!targetConv) {
       targetConvId = "conv-" + Date.now();
+      const targetBatchId =
+        selectedMode === "batch"
+          ? selectedDomain === "fisheries"
+            ? selectedFisheriesBatchId
+            : selectedPoultryBatchId
+          : undefined;
       const newConv: ChatConversation = {
         id: targetConvId,
-        title: text.length > 28 ? text.slice(0, 28) + "..." : text,
+        title: text.length > 36 ? text.slice(0, 36) + "..." : text,
         domain: selectedDomain,
         mode: selectedMode,
-        batchId:
-          selectedDomain === "fisheries"
-            ? selectedFisheriesBatchId
-            : selectedPoultryBatchId,
+        batchId: targetBatchId,
+        batchName: selectedMode === "batch" ? currentBatchName : undefined,
         updatedAt: new Date().toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
         }),
         createdAt: Date.now(),
         messages: [],
+        messagesLoaded: true,
       };
       setConversations((prev) => [newConv, ...prev]);
       setActiveConversationId(targetConvId);
+      if (targetBatchId) {
+        setExpandedProjectIds((prev) => ({ ...prev, [targetBatchId]: true }));
+      }
       targetConv = newConv;
     }
+
+    const existingBackendConvId =
+      targetConv.backendId ||
+      (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        targetConv.id
+      )
+        ? targetConv.id
+        : undefined);
 
     const userMsg: ChatMessage = {
       id: "msg-" + Date.now(),
@@ -639,6 +860,7 @@ export default function AiAssistantPage() {
     };
 
     const requestPayload = {
+      conversationId: existingBackendConvId,
       query: text,
       domain: selectedDomain,
       mode: selectedMode,
@@ -687,6 +909,7 @@ export default function AiAssistantPage() {
         });
         if (selectedBatchUuid) params.set("entityId", selectedBatchUuid);
         if (rawText) params.set("notes", rawText);
+        if (existingBackendConvId) params.set("conversationId", existingBackendConvId);
 
         const visionRes = await fetch(
           `${apiBase}/ai/vision/diagnose?${params.toString()}`,
@@ -735,7 +958,12 @@ export default function AiAssistantPage() {
             };
 
             setIsAiStreaming(false);
-            updateConversationMessages(targetConvId, [...updatedMessages, aiMsg]);
+            updateConversationMessages(
+              targetConvId,
+              [...updatedMessages, aiMsg],
+              undefined,
+              visionBody?.data?.conversationId
+            );
             if (autoSpeakVoice) {
               speakAiResponse(aiMsg.text, aiMsg.id);
             }
@@ -783,7 +1011,12 @@ export default function AiAssistantPage() {
           };
 
           setIsAiStreaming(false);
-          updateConversationMessages(targetConvId, [...updatedMessages, aiMsg]);
+          updateConversationMessages(
+            targetConvId,
+            [...updatedMessages, aiMsg],
+            undefined,
+            aiData.conversationId
+          );
           if (autoSpeakVoice) {
             speakAiResponse(aiMsg.text, aiMsg.id);
           }
@@ -1006,19 +1239,119 @@ export default function AiAssistantPage() {
     c.title.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const todayConversations = searchFilteredConversations.filter(
+  // Build ChatGPT-like Batch Projects list (Fisheries + Poultry)
+  const batchProjects = [
+    ...fisheriesBatches.map((b) => ({
+      id: b.id,
+      name: b.name,
+      domain: "fisheries" as const,
+      chats: searchFilteredConversations.filter(
+        (c) => c.mode === "batch" && c.batchId === b.id
+      ),
+    })),
+    ...poultryBatches.map((b) => ({
+      id: b.id,
+      name: b.name,
+      domain: "poultry" as const,
+      chats: searchFilteredConversations.filter(
+        (c) => c.mode === "batch" && c.batchId === b.id
+      ),
+    })),
+  ];
+
+  const batchProjectIds = new Set(batchProjects.map((p) => p.id));
+  const generalConversations = searchFilteredConversations.filter(
+    (c) => !(c.mode === "batch" && c.batchId && batchProjectIds.has(c.batchId))
+  );
+
+  const todayConversations = generalConversations.filter(
     (c) => (c.createdAt || Date.now()) >= startOfToday
   );
 
-  const previous7DaysConversations = searchFilteredConversations.filter((c) => {
+  const previous7DaysConversations = generalConversations.filter((c) => {
     const time = c.createdAt || Date.now();
     return time < startOfToday && time >= sevenDaysAgo;
   });
 
-  const olderConversations = searchFilteredConversations.filter((c) => {
+  const olderConversations = generalConversations.filter((c) => {
     const time = c.createdAt || Date.now();
     return time < sevenDaysAgo;
   });
+
+  const renderConversationRow = (c: ChatConversation) => {
+    const isActive = c.id === activeConversationId;
+    const isEditing = editingConvId === c.id;
+
+    if (isEditing) {
+      return (
+        <div
+          key={c.id}
+          className="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-300"
+        >
+          <input
+            type="text"
+            value={editingTitle}
+            onChange={(e) => setEditingTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleRenameConversation(c);
+              if (e.key === "Escape") setEditingConvId(null);
+            }}
+            autoFocus
+            className="flex-1 min-w-0 bg-white px-1.5 py-0.5 text-xs rounded border border-emerald-200 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => handleRenameConversation(c)}
+            title={lang === "hi" ? "सहेजें" : "Save"}
+            className="p-1 text-[#0F5132] hover:bg-emerald-100 rounded"
+          >
+            <Check className="w-3 h-3" />
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={c.id}
+        onClick={() => handleSelectConversation(c)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") handleSelectConversation(c);
+        }}
+        className={`group w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors flex items-center justify-between gap-1 cursor-pointer ${
+          isActive
+            ? "bg-emerald-50 text-[#0F5132] font-semibold border-l-2 border-[#0F5132]"
+            : "text-slate-700 hover:bg-slate-50 hover:text-[#0F5132]"
+        }`}
+      >
+        <span className="truncate flex-1 min-w-0">{c.title}</span>
+        <div className="flex items-center gap-0.5 shrink-0 opacity-70 group-hover:opacity-100">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingConvId(c.id);
+              setEditingTitle(c.title);
+            }}
+            title={lang === "hi" ? "नाम बदलें" : "Rename"}
+            className="p-1 rounded text-slate-400 hover:text-[#0F5132] hover:bg-emerald-100/70"
+          >
+            <Pencil className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => handleDeleteConversation(c, e)}
+            title={lang === "hi" ? "हटाएं" : "Delete"}
+            className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
+          >
+            <Trash2 className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   // Short batch label for context history
   const contextDisplay =
@@ -1070,7 +1403,7 @@ export default function AiAssistantPage() {
           <div className="p-3 space-y-2 border-b border-emerald-50">
             <button
               type="button"
-              onClick={handleStartNewChat}
+              onClick={() => handleStartNewChat()}
               className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold bg-[#0F5132] hover:bg-[#15803d] text-white shadow-2xs transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -1108,102 +1441,128 @@ export default function AiAssistantPage() {
           </div>
         </div>
 
-        {/* Real Conversations History Grouped by TODAY & PREVIOUS 7 DAYS */}
+        {/* Batch Projects (ChatGPT Projects style) + Recent Chats */}
         <div className="flex-1 overflow-y-auto px-3 py-2 space-y-3">
+          {batchProjects.length > 0 && (
+            <div className="space-y-1.5 pb-2 border-b border-emerald-50">
+              <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-1">
+                {lang === "hi" ? "बैच AI प्रोजेक्ट्स" : "Batch AI Projects"}
+              </div>
+              {batchProjects.map((proj) => {
+                const isExpanded = !!expandedProjectIds[proj.id];
+                const isSelectedBatch =
+                  selectedMode === "batch" && selectedBatchId === proj.id;
+                return (
+                  <div key={proj.id} className="space-y-1">
+                    <div
+                      className={`group flex items-center justify-between gap-1 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                        isSelectedBatch
+                          ? "bg-emerald-50 text-[#0F5132] font-semibold"
+                          : "text-slate-700 hover:bg-slate-50"
+                      }`}
+                      onClick={() => {
+                        setExpandedProjectIds((prev) => ({
+                          ...prev,
+                          [proj.id]: !prev[proj.id],
+                        }));
+                        setSelectedDomain(proj.domain);
+                        setSelectedMode("batch");
+                        if (proj.domain === "fisheries") {
+                          setSelectedFisheriesBatchId(proj.id);
+                        } else {
+                          setSelectedPoultryBatchId(proj.id);
+                        }
+                      }}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {isExpanded ? (
+                          <FolderOpen className="w-3.5 h-3.5 text-[#0F5132] shrink-0" />
+                        ) : (
+                          <Folder className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        )}
+                        <span className="truncate">{proj.name.split(" - ")[0]}</span>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          ({proj.chats.length})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStartNewChat({
+                            domain: proj.domain,
+                            batchId: proj.id,
+                            batchName: proj.name,
+                          });
+                        }}
+                        title={lang === "hi" ? "नया बैच चैट" : "New Batch Chat"}
+                        className="p-1 rounded text-slate-400 hover:text-[#0F5132] hover:bg-emerald-100/80 shrink-0"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="pl-3 space-y-0.5 border-l border-emerald-100 ml-2">
+                        {proj.chats.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleStartNewChat({
+                                domain: proj.domain,
+                                batchId: proj.id,
+                                batchName: proj.name,
+                              })
+                            }
+                            className="w-full text-left px-2 py-1 text-[11px] text-emerald-700 hover:underline"
+                          >
+                            + {lang === "hi" ? "पहला चैट शुरू करें" : "Start first batch chat"}
+                          </button>
+                        ) : (
+                          proj.chats.map((c) => renderConversationRow(c))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-1">
             {content.sidebar.recentHeading}
           </div>
 
-          {searchFilteredConversations.length === 0 ? (
-            <div className="py-6 text-center text-xs text-slate-400">
+          {generalConversations.length === 0 ? (
+            <div className="py-4 text-center text-xs text-slate-400">
               {content.sidebar.noConversations}
             </div>
           ) : (
             <>
-              {/* TODAY */}
               {todayConversations.length > 0 && (
                 <div className="space-y-1">
                   <div className="text-[9px] font-bold text-emerald-800 uppercase px-1 tracking-wider">
                     {content.sidebar.todayHeading}
                   </div>
-                  {todayConversations.map((c) => {
-                    const isActive = c.id === activeConversationId;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setActiveConversationId(c.id)}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                          isActive
-                            ? "bg-emerald-50 text-[#0F5132] font-semibold border-l-2 border-[#0F5132]"
-                            : "text-slate-700 hover:bg-slate-50 hover:text-[#0F5132]"
-                        }`}
-                      >
-                        <span className="truncate block mr-1">{c.title}</span>
-                        <span className="text-[10px] text-slate-400 shrink-0">
-                          {c.updatedAt}
-                        </span>
-                      </button>
-                    );
-                  })}
+                  {todayConversations.map((c) => renderConversationRow(c))}
                 </div>
               )}
 
-              {/* PREVIOUS 7 DAYS */}
               {previous7DaysConversations.length > 0 && (
                 <div className="space-y-1 pt-1">
                   <div className="text-[9px] font-bold text-emerald-800 uppercase px-1 tracking-wider">
                     {content.sidebar.previous7DaysHeading}
                   </div>
-                  {previous7DaysConversations.map((c) => {
-                    const isActive = c.id === activeConversationId;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setActiveConversationId(c.id)}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                          isActive
-                            ? "bg-emerald-50 text-[#0F5132] font-semibold border-l-2 border-[#0F5132]"
-                            : "text-slate-700 hover:bg-slate-50 hover:text-[#0F5132]"
-                        }`}
-                      >
-                        <span className="truncate block mr-1">{c.title}</span>
-                        <span className="text-[10px] text-slate-400 shrink-0">
-                          {c.updatedAt}
-                        </span>
-                      </button>
-                    );
-                  })}
+                  {previous7DaysConversations.map((c) => renderConversationRow(c))}
                 </div>
               )}
 
-              {/* Older if any */}
               {olderConversations.length > 0 && (
                 <div className="space-y-1 pt-1">
                   <div className="text-[9px] font-bold text-slate-400 uppercase px-1 tracking-wider">
                     {lang === "hi" ? "पुराने" : "OLDER"}
                   </div>
-                  {olderConversations.map((c) => {
-                    const isActive = c.id === activeConversationId;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setActiveConversationId(c.id)}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors flex items-center justify-between ${
-                          isActive
-                            ? "bg-emerald-50 text-[#0F5132] font-semibold border-l-2 border-[#0F5132]"
-                            : "text-slate-700 hover:bg-slate-50 hover:text-[#0F5132]"
-                        }`}
-                      >
-                        <span className="truncate block mr-1">{c.title}</span>
-                        <span className="text-[10px] text-slate-400 shrink-0">
-                          {c.updatedAt}
-                        </span>
-                      </button>
-                    );
-                  })}
+                  {olderConversations.map((c) => renderConversationRow(c))}
                 </div>
               )}
             </>
@@ -1261,7 +1620,7 @@ export default function AiAssistantPage() {
               {/* Drawer Actions */}
               <button
                 type="button"
-                onClick={handleStartNewChat}
+                onClick={() => handleStartNewChat()}
                 className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold bg-[#0F5132] text-white mb-2"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1281,23 +1640,7 @@ export default function AiAssistantPage() {
                 <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
                   {content.sidebar.recentHeading}
                 </span>
-                {conversations.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveConversationId(c.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full text-left p-2 rounded-md text-xs truncate block ${
-                      c.id === activeConversationId
-                        ? "bg-emerald-50 text-[#0F5132] font-bold border-l-2 border-[#0F5132]"
-                        : "text-slate-700 hover:bg-slate-50"
-                    }`}
-                  >
-                    {c.title}
-                  </button>
-                ))}
+                {conversations.map((c) => renderConversationRow(c))}
               </div>
             </div>
 
@@ -1378,7 +1721,7 @@ export default function AiAssistantPage() {
             {/* + New Chat */}
             <button
               type="button"
-              onClick={handleStartNewChat}
+              onClick={() => handleStartNewChat()}
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-[#0F5132] hover:bg-[#15803d] text-white transition-colors shadow-2xs"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -1557,7 +1900,7 @@ export default function AiAssistantPage() {
                                   )}
                               </div>
                             ) : (
-                              <div className="whitespace-pre-wrap">{msg.text}</div>
+                              <FormattedAiResponse text={msg.text} />
                             )}
                             {msg.citation && (
                               <div className="mt-2 pt-1.5 border-t border-slate-100 text-[10px] text-slate-500 font-medium">
