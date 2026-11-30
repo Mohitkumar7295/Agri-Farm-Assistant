@@ -30,6 +30,12 @@ import {
   Sparkles,
   ArrowUpRight,
   CheckSquare,
+  Pencil,
+  Save,
+  User,
+  MapPin,
+  Phone,
+  Mail,
 } from "lucide-react";
 import {
   dashboardTranslations,
@@ -37,6 +43,9 @@ import {
   DashboardContent,
 } from "@/i18n/dashboardTranslations";
 import { formatFarmerName } from "@/i18n/nameTransliteration";
+import { apiFetch, fetchLiveFarmData, BackendFarm } from "@/lib/api-client";
+import { FisheriesBatch } from "@/types/fisheries";
+import { PoultryBatch } from "@/data/defaultPoultryData";
 
 type SidebarNavKey =
   | "home"
@@ -55,9 +64,13 @@ interface UserProfile {
   fullNameHindi?: string;
   email?: string;
   mobileNumber?: string;
+  streetAddress?: string;
   villageCity?: string;
+  villageOrCity?: string;
+  district?: string;
   state?: string;
   country?: string;
+  pincode?: string;
   latitude?: number;
   longitude?: number;
   farmLocation?: {
@@ -73,6 +86,31 @@ export default function DashboardPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [activeNav, setActiveNav] = useState<SidebarNavKey>("home");
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+
+  // Live PostgreSQL Dashboard Summary State
+  const [farms, setFarms] = useState<BackendFarm[]>([]);
+  const [fisheriesBatches, setFisheriesBatches] = useState<FisheriesBatch[]>([]);
+  const [poultryBatches, setPoultryBatches] = useState<PoultryBatch[]>([]);
+  const [pendingTasksCount, setPendingTasksCount] = useState<number>(0);
+  const [completedTasksCount, setCompletedTasksCount] = useState<number>(0);
+  const [totalExpenseInr, setTotalExpenseInr] = useState<number>(0);
+  const [todayExpenseInr, setTodayExpenseInr] = useState<number>(0);
+  const [isLiveLoading, setIsLiveLoading] = useState<boolean>(true);
+
+  // Profile View & Edit Modal State
+  const [profileModalOpen, setProfileModalOpen] = useState<boolean>(false);
+  const [isEditingProfile, setIsEditingProfile] = useState<boolean>(false);
+  const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
+  const [profileSaveMsg, setProfileSaveMsg] = useState<string>("");
+  const [profileForm, setProfileForm] = useState({
+    fullName: "",
+    mobileNumber: "",
+    streetAddress: "",
+    villageOrCity: "",
+    district: "",
+    state: "",
+    pincode: "",
+  });
 
   // Strict Auth Guard and Initializer
   useEffect(() => {
@@ -107,10 +145,66 @@ export default function DashboardPage() {
       try {
         const parsed = JSON.parse(savedUser);
         setUserProfile(parsed);
+        setProfileForm({
+          fullName: parsed.fullName || "",
+          mobileNumber: parsed.mobileNumber || "",
+          streetAddress: parsed.streetAddress || "",
+          villageOrCity: parsed.villageOrCity || parsed.villageCity || "",
+          district: parsed.district || "",
+          state: parsed.state || "",
+          pincode: parsed.pincode || "",
+        });
       } catch (err) {
         console.error("Failed to parse user profile:", err);
       }
     }
+
+    // 4. Load real live data from Spring Boot + Supabase PostgreSQL
+    Promise.all([
+      apiFetch<UserProfile>("/auth/me"),
+      fetchLiveFarmData(),
+      apiFetch<Array<{ completed?: boolean }>>("/tasks"),
+      apiFetch<Array<{ amount?: number; expenseDate?: string; createdAt?: string }>>("/expenses"),
+    ])
+      .then(([meRes, farmData, tasksRes, expRes]) => {
+        if (meRes?.data) {
+          const u = meRes.data;
+          setUserProfile(u);
+          localStorage.setItem("agrifarm_user", JSON.stringify(u));
+          if (u.fullName) localStorage.setItem("agrifarm_farmer_name", u.fullName);
+          setProfileForm({
+            fullName: u.fullName || "",
+            mobileNumber: u.mobileNumber || "",
+            streetAddress: u.streetAddress || "",
+            villageOrCity: u.villageOrCity || u.villageCity || "",
+            district: u.district || "",
+            state: u.state || "",
+            pincode: u.pincode || "",
+          });
+        }
+
+        setFarms(farmData.farms || []);
+        setFisheriesBatches(farmData.fisheriesBatches || []);
+        setPoultryBatches(farmData.poultryBatches || []);
+
+        const taskList = Array.isArray(tasksRes?.data) ? tasksRes.data : [];
+        setPendingTasksCount(taskList.filter((t) => !t.completed).length);
+        setCompletedTasksCount(taskList.filter((t) => Boolean(t.completed)).length);
+
+        const expList = Array.isArray(expRes?.data) ? expRes.data : [];
+        const todayStr = new Date().toISOString().slice(0, 10);
+        let totalExp = 0;
+        let todayExp = 0;
+        for (const e of expList) {
+          const amt = Number(e.amount || 0);
+          totalExp += amt;
+          const d = (e.expenseDate || e.createdAt || "").slice(0, 10);
+          if (d === todayStr) todayExp += amt;
+        }
+        setTotalExpenseInr(totalExp);
+        setTodayExpenseInr(todayExp);
+      })
+      .finally(() => setIsLiveLoading(false));
   }, []);
 
   const toggleLanguage = () => {
@@ -200,6 +294,72 @@ export default function DashboardPage() {
     { key: "helpSupport" as SidebarNavKey, label: content.nav.helpSupport, icon: HelpCircle },
     { key: "settings" as SidebarNavKey, label: content.nav.settings, icon: Settings },
   ];
+
+  // Live Computed Summary Metrics from Supabase PostgreSQL
+  const totalFishCount = fisheriesBatches.reduce(
+    (sum, b) => sum + b.speciesList.reduce((s, sp) => s + (sp.quantity || 0), 0),
+    0
+  );
+  const totalFishWeightGrams = fisheriesBatches.reduce(
+    (sum, b) =>
+      sum + b.speciesList.reduce((s, sp) => s + (sp.quantity || 0) * (sp.currentWeightGrams || 0), 0),
+    0
+  );
+  const fishAvgWeightG = totalFishCount > 0 ? Math.round(totalFishWeightGrams / totalFishCount) : 0;
+  const fishDailyFeedKg = fisheriesBatches.reduce((sum, b) => sum + (b.todayFeedKg || 0), 0);
+  const latestWater = fisheriesBatches[0]?.waterTelemetry;
+
+  const totalBirdsCount = poultryBatches.reduce((sum, b) => sum + (b.quantity || 0), 0);
+  const totalPoultryWeightGrams = poultryBatches.reduce(
+    (sum, b) => sum + (b.quantity || 0) * (b.currentWeightGrams || 0),
+    0
+  );
+  const poultryAvgWeightG = totalBirdsCount > 0 ? Math.round(totalPoultryWeightGrams / totalBirdsCount) : 0;
+  const poultryTotalMortality = poultryBatches.reduce((sum, b) => sum + (b.mortalityCount || 0), 0);
+  const poultryAvgFcr =
+    poultryBatches.length > 0
+      ? (poultryBatches.reduce((sum, b) => sum + (b.fcr || 1.65), 0) / poultryBatches.length).toFixed(2)
+      : "—";
+  const latestPoultry = poultryBatches[0];
+
+  const openProfileModal = (editMode = false) => {
+    setProfileForm({
+      fullName: userProfile?.fullName || "",
+      mobileNumber: userProfile?.mobileNumber || "",
+      streetAddress: userProfile?.streetAddress || "",
+      villageOrCity: userProfile?.villageOrCity || userProfile?.villageCity || "",
+      district: userProfile?.district || "",
+      state: userProfile?.state || "",
+      pincode: userProfile?.pincode || "",
+    });
+    setProfileSaveMsg("");
+    setIsEditingProfile(editMode);
+    setProfileModalOpen(true);
+  };
+
+  const handleSaveProfileDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingProfile(true);
+    setProfileSaveMsg("");
+    const res = await apiFetch<UserProfile>("/auth/me", {
+      method: "PUT",
+      body: JSON.stringify({
+        ...profileForm,
+        preferredLanguage: lang,
+      }),
+    });
+
+    if (res?.data) {
+      setUserProfile(res.data);
+      localStorage.setItem("agrifarm_user", JSON.stringify(res.data));
+      if (res.data.fullName) localStorage.setItem("agrifarm_farmer_name", res.data.fullName);
+      setIsEditingProfile(false);
+      setProfileSaveMsg(lang === "hi" ? "प्रोफ़ाइल सफलतापूर्वक अपडेट हो गई!" : "Profile updated successfully!");
+    } else {
+      setProfileSaveMsg(lang === "hi" ? "अपडेट करने में त्रुटि हुई।" : "Failed to update profile. Please try again.");
+    }
+    setIsSavingProfile(false);
+  };
 
   if (!isAuthenticated) {
     return (
@@ -296,7 +456,12 @@ export default function DashboardPage() {
 
           {/* User Profile Info & Logout */}
           <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50/50 dark:bg-emerald-950/20">
-            <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => openProfileModal(false)}
+              title={lang === "hi" ? "प्रोफ़ाइल देखें और संपादित करें" : "View & Edit Profile"}
+              className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-85 transition-opacity flex-1"
+            >
               <div className="w-8 h-8 rounded-lg bg-[#0F5132] text-white flex items-center justify-center text-xs font-bold shrink-0">
                 {farmerInitials}
               </div>
@@ -308,7 +473,7 @@ export default function DashboardPage() {
                   {userProfile?.email || "farmer@agrifarm.org"}
                 </span>
               </div>
-            </div>
+            </button>
 
             <button
               onClick={handleLogout}
@@ -556,8 +721,13 @@ export default function DashboardPage() {
                 )}
               </button>
 
-              {/* Profile Avatar Pill */}
-              <div className="hidden md:flex items-center gap-2 pl-2 border-l border-slate-200 dark:border-emerald-950/60">
+              {/* Profile Avatar Pill (Clickable -> Opens Profile & Edit Modal) */}
+              <button
+                type="button"
+                onClick={() => openProfileModal(false)}
+                title={lang === "hi" ? "प्रोफ़ाइल खोलें और संपादित करें" : "Open & Edit Farmer Profile"}
+                className="hidden md:flex items-center gap-2 pl-2 pr-2 py-1 rounded-xl border-l border-slate-200 dark:border-emerald-950/60 hover:bg-emerald-50/80 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer"
+              >
                 <div className="w-8 h-8 rounded-xl bg-[#0F5132] text-white flex items-center justify-center text-xs font-bold shadow-2xs">
                   {farmerInitials}
                 </div>
@@ -569,7 +739,7 @@ export default function DashboardPage() {
                     {content.header.verifiedFarmer}
                   </span>
                 </div>
-              </div>
+              </button>
             </div>
           </div>
         </div>
@@ -593,16 +763,21 @@ export default function DashboardPage() {
                 </div>
                 <div className="mt-2">
                   <p className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                    {content.quickOverview.activeFarmsValue}
+                    {isLiveLoading ? "—" : farms.length}
                   </p>
                   <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5 font-medium">
-                    {content.quickOverview.activeFarmsSub}
+                    {lang === "hi"
+                      ? `${fisheriesBatches.length} तालाब · ${poultryBatches.length} शेड`
+                      : `${fisheriesBatches.length} Ponds · ${poultryBatches.length} Sheds`}
                   </p>
                 </div>
               </div>
 
               {/* Card 2: Total Fish */}
-              <div className="p-4 rounded-2xl bg-white dark:bg-[#0c241a]/60 border border-slate-200/90 dark:border-emerald-800/40 shadow-xs hover:border-emerald-500/50 transition-all">
+              <Link
+                href="/fisheries"
+                className="p-4 rounded-2xl bg-white dark:bg-[#0c241a]/60 border border-slate-200/90 dark:border-emerald-800/40 shadow-xs hover:border-emerald-500/50 transition-all"
+              >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     {content.quickOverview.totalFishTitle}
@@ -613,16 +788,21 @@ export default function DashboardPage() {
                 </div>
                 <div className="mt-2">
                   <p className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                    {content.quickOverview.totalFishValue}
+                    {isLiveLoading ? "—" : totalFishCount.toLocaleString("en-IN")}
                   </p>
                   <p className="text-[11px] text-teal-700 dark:text-teal-400 mt-0.5 font-medium">
-                    {content.quickOverview.totalFishSub}
+                    {lang === "hi"
+                      ? `${fisheriesBatches.length} सक्रिय बैच · औसत ${fishAvgWeightG}g`
+                      : `${fisheriesBatches.length} Active Batches · Avg ${fishAvgWeightG}g`}
                   </p>
                 </div>
-              </div>
+              </Link>
 
               {/* Card 3: Poultry Birds */}
-              <div className="p-4 rounded-2xl bg-white dark:bg-[#0c241a]/60 border border-slate-200/90 dark:border-emerald-800/40 shadow-xs hover:border-emerald-500/50 transition-all">
+              <Link
+                href="/poultry"
+                className="p-4 rounded-2xl bg-white dark:bg-[#0c241a]/60 border border-slate-200/90 dark:border-emerald-800/40 shadow-xs hover:border-emerald-500/50 transition-all"
+              >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     {content.quickOverview.poultryBirdsTitle}
@@ -633,22 +813,24 @@ export default function DashboardPage() {
                 </div>
                 <div className="mt-2">
                   <p className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                    {content.quickOverview.poultryBirdsValue}
+                    {isLiveLoading ? "—" : totalBirdsCount.toLocaleString("en-IN")}
                   </p>
                   <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5 font-medium">
-                    {content.quickOverview.poultryBirdsSub}
+                    {lang === "hi"
+                      ? `${poultryBatches.length} सक्रिय फ्लॉक · FCR ${poultryAvgFcr}`
+                      : `${poultryBatches.length} Active Flocks · FCR ${poultryAvgFcr}`}
                   </p>
                 </div>
-              </div>
+              </Link>
 
-              {/* Card 4: Today's Expense */}
+              {/* Card 4: Expenses & Tasks Summary */}
               <Link
                 href="/expense"
                 className="p-4 rounded-2xl bg-white dark:bg-[#0c241a]/60 border border-slate-200/90 dark:border-emerald-800/40 shadow-xs hover:border-emerald-500/50 transition-all cursor-pointer group"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-slate-500 dark:text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors">
-                    {content.quickOverview.todayExpenseTitle}
+                    {lang === "hi" ? "कुल खर्च और कार्य" : "Expenses & Tasks"}
                   </span>
                   <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400">
                     <Receipt className="w-4 h-4" />
@@ -656,10 +838,12 @@ export default function DashboardPage() {
                 </div>
                 <div className="mt-2">
                   <p className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                    {content.quickOverview.todayExpenseValue}
+                    {isLiveLoading ? "—" : `₹${totalExpenseInr.toLocaleString("en-IN")}`}
                   </p>
                   <p className="text-[11px] text-blue-700 dark:text-blue-400 mt-0.5 font-medium">
-                    {content.quickOverview.todayExpenseSub}
+                    {lang === "hi"
+                      ? `आज ₹${todayExpenseInr.toLocaleString("en-IN")} · ${pendingTasksCount} कार्य बाकी`
+                      : `Today ₹${todayExpenseInr.toLocaleString("en-IN")} · ${pendingTasksCount} Pending Tasks`}
                   </p>
                 </div>
               </Link>
@@ -691,12 +875,16 @@ export default function DashboardPage() {
                         {content.farmOverview.fisheriesTitle}
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {content.farmOverview.fisheriesActivePonds}
+                        {lang === "hi"
+                          ? `${fisheriesBatches.length} सक्रिय तालाब`
+                          : `${fisheriesBatches.length} Active Pond(s)`}
                       </p>
                     </div>
                   </div>
                   <span className="px-2.5 py-1 text-[11px] font-bold rounded-full bg-emerald-50 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
-                    {content.farmOverview.fisheriesStatusTag}
+                    {latestWater && latestWater.dissolvedOxygenMgL < 3.5
+                      ? lang === "hi" ? "ऑक्सीजन चेतावनी" : "Low DO Alert"
+                      : content.farmOverview.fisheriesStatusTag}
                   </span>
                 </div>
 
@@ -707,7 +895,7 @@ export default function DashboardPage() {
                       {content.farmOverview.activeBatchesLabel}
                     </span>
                     <span className="text-sm font-bold text-slate-900 dark:text-white block mt-0.5">
-                      {content.farmOverview.fisheriesActiveBatches}
+                      {fisheriesBatches.length}
                     </span>
                   </div>
 
@@ -716,7 +904,7 @@ export default function DashboardPage() {
                       {content.farmOverview.totalFishStockLabel}
                     </span>
                     <span className="text-sm font-bold text-slate-900 dark:text-white block mt-0.5">
-                      {content.farmOverview.fisheriesTotalFish}
+                      {totalFishCount.toLocaleString("en-IN")}
                     </span>
                   </div>
 
@@ -725,16 +913,16 @@ export default function DashboardPage() {
                       {content.farmOverview.avgBodyWeightLabel}
                     </span>
                     <span className="text-sm font-bold text-slate-900 dark:text-white block mt-0.5">
-                      {content.farmOverview.fisheriesAvgWeight}
+                      {fishAvgWeightG > 0 ? `${fishAvgWeightG} g` : "—"}
                     </span>
                   </div>
 
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#081a13] border border-slate-100 dark:border-emerald-950/40">
                     <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
-                      {content.farmOverview.survivalHealthLabel}
+                      {lang === "hi" ? "दैनिक आहार" : "Daily Feed"}
                     </span>
                     <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400 block mt-0.5">
-                      {content.farmOverview.fisheriesHealthStatus}
+                      {fishDailyFeedKg > 0 ? `${fishDailyFeedKg} kg/day` : "—"}
                     </span>
                   </div>
                 </div>
@@ -742,7 +930,9 @@ export default function DashboardPage() {
                 {/* Footer Action */}
                 <div className="pt-2 flex items-center justify-between">
                   <span className="text-xs text-slate-500 dark:text-slate-400">
-                    {content.farmOverview.waterTelemetryPill}
+                    {latestWater
+                      ? `DO ${latestWater.dissolvedOxygenMgL} mg/L · pH ${latestWater.pH} · ${latestWater.temperatureC}°C`
+                      : lang === "hi" ? "लाइव डेटा प्रतीक्षारत" : "No water log yet"}
                   </span>
                   <button
                     type="button"
@@ -770,7 +960,9 @@ export default function DashboardPage() {
                         {content.farmOverview.poultryTitle}
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {content.farmOverview.poultryActiveSheds}
+                        {lang === "hi"
+                          ? `${poultryBatches.length} सक्रिय शेड`
+                          : `${poultryBatches.length} Active Shed(s)`}
                       </p>
                     </div>
                   </div>
@@ -786,7 +978,7 @@ export default function DashboardPage() {
                       {content.farmOverview.activeFlocksLabel}
                     </span>
                     <span className="text-sm font-bold text-slate-900 dark:text-white block mt-0.5">
-                      {content.farmOverview.poultryActiveBatches}
+                      {poultryBatches.length}
                     </span>
                   </div>
 
@@ -795,7 +987,7 @@ export default function DashboardPage() {
                       {content.farmOverview.totalBirdsCountLabel}
                     </span>
                     <span className="text-sm font-bold text-slate-900 dark:text-white block mt-0.5">
-                      {content.farmOverview.poultryTotalBirds}
+                      {totalBirdsCount.toLocaleString("en-IN")}
                     </span>
                   </div>
 
@@ -804,7 +996,7 @@ export default function DashboardPage() {
                       {content.farmOverview.avgWeightLabel}
                     </span>
                     <span className="text-sm font-bold text-slate-900 dark:text-white block mt-0.5">
-                      {content.farmOverview.poultryAvgWeight}
+                      {poultryAvgWeightG > 0 ? `${poultryAvgWeightG} g` : "—"}
                     </span>
                   </div>
 
@@ -813,7 +1005,7 @@ export default function DashboardPage() {
                       {content.farmOverview.healthMortalityLabel}
                     </span>
                     <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400 block mt-0.5">
-                      {content.farmOverview.poultryHealthStatus}
+                      {poultryTotalMortality} {lang === "hi" ? "मृत्यु" : "Mortality"} · FCR {poultryAvgFcr}
                     </span>
                   </div>
                 </div>
@@ -821,7 +1013,9 @@ export default function DashboardPage() {
                 {/* Footer Action */}
                 <div className="pt-2 flex items-center justify-between">
                   <span className="text-xs text-slate-500 dark:text-slate-400">
-                    {content.farmOverview.shedTelemetryPill}
+                    {latestPoultry
+                      ? `${latestPoultry.temperatureC}°C · RH ${latestPoultry.humidityPercent}% · ${latestPoultry.breed}`
+                      : lang === "hi" ? "लाइव डेटा प्रतीक्षारत" : "No shed data yet"}
                   </span>
                   <button
                     type="button"
@@ -873,21 +1067,26 @@ export default function DashboardPage() {
 
               {/* 3 Monitoring Blocks Grid */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-5">
-                {/* Fish Growth DWG */}
+                {/* Fish Growth */}
                 <div className="p-4 rounded-xl bg-slate-50/70 dark:bg-[#081a13] border border-slate-100 dark:border-emerald-950/40">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
                       {content.monitoring.fishGrowthTitle}
                     </span>
                     <span className="text-xs font-extrabold text-[#0F5132] dark:text-emerald-400">
-                      {content.monitoring.fishGrowthValue}
+                      {fishAvgWeightG > 0 ? `${fishAvgWeightG} g avg` : "—"}
                     </span>
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    {content.monitoring.fishGrowthSub}
+                    {lang === "hi"
+                      ? `${totalFishCount.toLocaleString("en-IN")} कुल मछलियाँ · ${fisheriesBatches.length} बैच`
+                      : `${totalFishCount.toLocaleString("en-IN")} Total Fish · ${fisheriesBatches.length} Batch(es)`}
                   </p>
                   <div className="mt-3 h-2 w-full bg-slate-200 dark:bg-emerald-950/80 rounded-full overflow-hidden flex">
-                    <div className="h-full bg-emerald-600 rounded-full" style={{ width: "78%" }} />
+                    <div
+                      className="h-full bg-emerald-600 rounded-full"
+                      style={{ width: `${Math.min(100, Math.max(12, Math.round((fishAvgWeightG / 800) * 100)))}%` }}
+                    />
                   </div>
                 </div>
 
@@ -898,14 +1097,19 @@ export default function DashboardPage() {
                       {content.monitoring.feedConsumptionTitle}
                     </span>
                     <span className="text-xs font-extrabold text-teal-700 dark:text-teal-400">
-                      {content.monitoring.feedConsumptionValue}
+                      {fishDailyFeedKg > 0 ? `${fishDailyFeedKg} kg/day` : `FCR ${poultryAvgFcr}`}
                     </span>
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    {content.monitoring.feedConsumptionSub}
+                    {lang === "hi"
+                      ? `मत्स्य आहार: ${fishDailyFeedKg} किग्रा · पोल्ट्री FCR: ${poultryAvgFcr}`
+                      : `Fish Feed: ${fishDailyFeedKg} kg/day · Poultry FCR: ${poultryAvgFcr}`}
                   </p>
                   <div className="mt-3 h-2 w-full bg-slate-200 dark:bg-emerald-950/80 rounded-full overflow-hidden flex">
-                    <div className="h-full bg-teal-600 rounded-full" style={{ width: "88%" }} />
+                    <div
+                      className="h-full bg-teal-600 rounded-full"
+                      style={{ width: fishDailyFeedKg > 0 || poultryBatches.length > 0 ? "82%" : "15%" }}
+                    />
                   </div>
                 </div>
 
@@ -916,29 +1120,252 @@ export default function DashboardPage() {
                       {content.monitoring.poultryGrowthTitle}
                     </span>
                     <span className="text-xs font-extrabold text-amber-700 dark:text-amber-400">
-                      {content.monitoring.poultryGrowthValue}
+                      {poultryAvgWeightG > 0 ? `${poultryAvgWeightG} g avg` : "—"}
                     </span>
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    {content.monitoring.poultryGrowthSub}
+                    {lang === "hi"
+                      ? `${totalBirdsCount.toLocaleString("en-IN")} कुल पक्षी · ${poultryBatches.length} शेड`
+                      : `${totalBirdsCount.toLocaleString("en-IN")} Total Birds · ${poultryBatches.length} Shed(s)`}
                   </p>
                   <div className="mt-3 h-2 w-full bg-slate-200 dark:bg-emerald-950/80 rounded-full overflow-hidden flex">
-                    <div className="h-full bg-amber-500 rounded-full" style={{ width: "84%" }} />
+                    <div
+                      className="h-full bg-amber-500 rounded-full"
+                      style={{ width: `${Math.min(100, Math.max(12, Math.round((poultryAvgWeightG / 2200) * 100)))}%` }}
+                    />
                   </div>
                 </div>
               </div>
             </div>
 
             {/* Bottom Notice */}
-            <div className="mt-5 pt-3 border-t border-slate-100 dark:border-emerald-950/40 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-              <span>{content.monitoring.icarBenchmarkNotice}</span>
-              <span className="font-semibold text-emerald-800 dark:text-emerald-400">
-                {content.monitoring.telemetryUpdatedNotice}
+            <div className="mt-5 pt-3 border-t border-slate-100 dark:border-emerald-950/40 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>
+                {lang === "hi"
+                  ? `सारांश: ${pendingTasksCount} कार्य बाकी · ${completedTasksCount} पूर्ण · कुल खर्च ₹${totalExpenseInr.toLocaleString("en-IN")}`
+                  : `Summary: ${pendingTasksCount} Pending Tasks · ${completedTasksCount} Completed · Total Expenses ₹${totalExpenseInr.toLocaleString("en-IN")}`}
               </span>
+              <Link
+                href="/tasks"
+                className="font-semibold text-emerald-800 dark:text-emerald-400 hover:underline"
+              >
+                {lang === "hi" ? "कार्य और अलर्ट देखें →" : "Manage Tasks & Alerts →"}
+              </Link>
             </div>
           </section>
         </div>
       </main>
+
+      {/* ========================================================================= */}
+      {/* FARMER PROFILE VIEW & EDIT MODAL                                          */}
+      {/* ========================================================================= */}
+      {profileModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#0b1f17] border border-emerald-200 dark:border-emerald-800/60 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-emerald-100 dark:border-emerald-900/50 flex items-center justify-between bg-emerald-50/60 dark:bg-emerald-950/40">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#0F5132] text-white flex items-center justify-center text-sm font-bold">
+                  {farmerInitials}
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    {farmerName}
+                  </h3>
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                    {content.header.verifiedFarmer}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              {profileSaveMsg && (
+                <div className="px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  {profileSaveMsg}
+                </div>
+              )}
+
+              {!isEditingProfile ? (
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#081a13] border border-slate-100 dark:border-emerald-900/40">
+                      <span className="text-[10px] text-slate-500 flex items-center gap-1 mb-0.5">
+                        <User className="w-3 h-3" /> {lang === "hi" ? "पूरा नाम" : "Full Name"}
+                      </span>
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {userProfile?.fullName || "—"}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#081a13] border border-slate-100 dark:border-emerald-900/40">
+                      <span className="text-[10px] text-slate-500 flex items-center gap-1 mb-0.5">
+                        <Phone className="w-3 h-3" /> {lang === "hi" ? "मोबाइल नंबर" : "Mobile Number"}
+                      </span>
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {userProfile?.mobileNumber || "—"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#081a13] border border-slate-100 dark:border-emerald-900/40">
+                    <span className="text-[10px] text-slate-500 flex items-center gap-1 mb-0.5">
+                      <Mail className="w-3 h-3" /> {lang === "hi" ? "ईमेल" : "Email Address"}
+                    </span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {userProfile?.email || "—"}
+                    </span>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#081a13] border border-slate-100 dark:border-emerald-900/40">
+                    <span className="text-[10px] text-slate-500 flex items-center gap-1 mb-0.5">
+                      <MapPin className="w-3 h-3" /> {lang === "hi" ? "पता और स्थान" : "Farm Address"}
+                    </span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {[
+                        userProfile?.streetAddress,
+                        userProfile?.villageOrCity || userProfile?.villageCity,
+                        userProfile?.district,
+                        userProfile?.state,
+                        userProfile?.pincode,
+                      ]
+                        .filter(Boolean)
+                        .join(", ") || "—"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2">
+                    <Link
+                      href="/settings"
+                      className="text-xs font-semibold text-slate-600 hover:text-[#0F5132]"
+                    >
+                      {lang === "hi" ? "पूर्ण सेटिंग्स खोलें →" : "Open Full Settings →"}
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingProfile(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[#0F5132] hover:bg-[#15803d] text-white transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>{lang === "hi" ? "प्रोफ़ाइल संपादित करें" : "Edit Profile"}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleSaveProfileDetails} className="space-y-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === "hi" ? "पूरा नाम" : "Full Name"}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={profileForm.fullName}
+                        onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-emerald-800 bg-white dark:bg-[#081a13] text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === "hi" ? "मोबाइल नंबर" : "Mobile Number"}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={profileForm.mobileNumber}
+                        onChange={(e) => setProfileForm({ ...profileForm, mobileNumber: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-emerald-800 bg-white dark:bg-[#081a13] text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === "hi" ? "गाँव / शहर" : "Village / City"}
+                      </label>
+                      <input
+                        type="text"
+                        value={profileForm.villageOrCity}
+                        onChange={(e) => setProfileForm({ ...profileForm, villageOrCity: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-emerald-800 bg-white dark:bg-[#081a13] text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === "hi" ? "जिला" : "District"}
+                      </label>
+                      <input
+                        type="text"
+                        value={profileForm.district}
+                        onChange={(e) => setProfileForm({ ...profileForm, district: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-emerald-800 bg-white dark:bg-[#081a13] text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === "hi" ? "राज्य" : "State"}
+                      </label>
+                      <input
+                        type="text"
+                        value={profileForm.state}
+                        onChange={(e) => setProfileForm({ ...profileForm, state: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-emerald-800 bg-white dark:bg-[#081a13] text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        {lang === "hi" ? "पिनकोड" : "Pincode"}
+                      </label>
+                      <input
+                        type="text"
+                        value={profileForm.pincode}
+                        onChange={(e) => setProfileForm({ ...profileForm, pincode: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-emerald-800 bg-white dark:bg-[#081a13] text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      {lang === "hi" ? "पता" : "Street Address"}
+                    </label>
+                    <input
+                      type="text"
+                      value={profileForm.streetAddress}
+                      onChange={(e) => setProfileForm({ ...profileForm, streetAddress: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-emerald-800 bg-white dark:bg-[#081a13] text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingProfile(false)}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                    >
+                      {lang === "hi" ? "रद्द करें" : "Cancel"}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingProfile}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[#0F5132] hover:bg-[#15803d] text-white disabled:opacity-50"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>
+                        {isSavingProfile
+                          ? lang === "hi" ? "सहेजा जा रहा है..." : "Saving..."
+                          : lang === "hi" ? "सहेजें" : "Save Changes"}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

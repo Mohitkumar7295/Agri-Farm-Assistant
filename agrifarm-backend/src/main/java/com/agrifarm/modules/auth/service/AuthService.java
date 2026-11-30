@@ -103,4 +103,51 @@ public class AuthService {
         log.info("Farmer registered successfully with ID: {}", savedUser.getId());
         return savedUser;
     }
+
+    @Transactional
+    public User updateProfile(UUID userId, java.util.Map<String, Object> updates) {
+        if (userId == null) {
+            throw new SecurityException("Authentication required");
+        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+
+        if (updates != null) {
+            if (updates.get("fullName") instanceof String s && !s.isBlank()) {
+                user.setFullName(s.trim());
+            }
+            if (updates.get("mobileNumber") instanceof String s && !s.isBlank()) {
+                user.setMobileNumber(s.trim());
+            }
+            if (updates.get("streetAddress") instanceof String s) {
+                user.setStreetAddress(s.trim());
+            }
+            if (updates.get("country") instanceof String s && !s.isBlank()) {
+                user.setCountry(s.trim());
+            }
+            if (updates.get("state") instanceof String s && !s.isBlank()) {
+                user.setState(s.trim());
+            }
+            if (updates.get("district") instanceof String s && !s.isBlank()) {
+                user.setDistrict(s.trim());
+            }
+            if (updates.get("villageOrCity") instanceof String s && !s.isBlank()) {
+                user.setVillageOrCity(s.trim());
+            }
+            if (updates.get("pincode") instanceof String s && !s.isBlank()) {
+                user.setPincode(s.trim());
+            }
+            if (updates.get("preferredLanguage") instanceof String s && ("en".equalsIgnoreCase(s) || "hi".equalsIgnoreCase(s))) {
+                user.setPreferredLanguage(s.toLowerCase());
+            }
+            if (updates.get("latitude") instanceof Number n) {
+                user.setLatitude(n.doubleValue());
+            }
+            if (updates.get("longitude") instanceof Number n) {
+                user.setLongitude(n.doubleValue());
+            }
+        }
+        user.setUpdatedAt(Instant.now());
+        return userRepository.save(user);
+    }
 }

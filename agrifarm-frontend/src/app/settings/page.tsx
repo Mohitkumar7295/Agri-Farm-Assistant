@@ -44,6 +44,7 @@ import {
   DashboardContent,
 } from "@/i18n/dashboardTranslations";
 import { formatFarmerName } from "@/i18n/nameTransliteration";
+import { apiFetch, fetchLiveFarmData } from "@/lib/api-client";
 
 interface FarmProfile {
   fullName: string;
@@ -52,6 +53,9 @@ interface FarmProfile {
   email: string;
   state: string;
   district: string;
+  villageOrCity: string;
+  streetAddress: string;
+  pincode: string;
   primaryEnterprise: "both" | "fisheries" | "poultry";
   totalPonds: number;
   totalSheds: number;
@@ -63,15 +67,18 @@ interface FarmProfile {
 }
 
 const DEFAULT_PROFILE: FarmProfile = {
-  fullName: "Farmer",
-  farmName: "Kisan Krishi & Aqua Farm",
-  phone: "+91 98765 43210",
-  email: "farmer@agrifarm.in",
-  state: "Uttar Pradesh",
-  district: "Varanasi",
+  fullName: "",
+  farmName: "",
+  phone: "",
+  email: "",
+  state: "",
+  district: "",
+  villageOrCity: "",
+  streetAddress: "",
+  pincode: "",
   primaryEnterprise: "both",
-  totalPonds: 3,
-  totalSheds: 2,
+  totalPonds: 0,
+  totalSheds: 0,
   feedReminderMorning: true,
   feedReminderEvening: true,
   waterQualityAlerts: true,
@@ -118,16 +125,26 @@ export default function SettingsPage() {
 
     const savedFarmerName = localStorage.getItem("agrifarm_farmer_name");
     const savedUserJson = localStorage.getItem("agrifarm_user");
-    let userEmail = "farmer@agrifarm.in";
-    let userName = savedFarmerName || "Farmer";
-    let userPhone = "+91 98765 43210";
+    let userEmail = "";
+    let userName = savedFarmerName || "";
+    let userPhone = "";
+    let userState = "";
+    let userDistrict = "";
+    let userVillage = "";
+    let userStreet = "";
+    let userPincode = "";
 
     if (savedUserJson) {
       try {
         const parsed = JSON.parse(savedUserJson);
         if (parsed.email) userEmail = parsed.email;
-        if (parsed.name) userName = parsed.name;
-        if (parsed.phoneNumber) userPhone = parsed.phoneNumber;
+        if (parsed.fullName || parsed.name) userName = parsed.fullName || parsed.name;
+        if (parsed.mobileNumber || parsed.phoneNumber) userPhone = parsed.mobileNumber || parsed.phoneNumber;
+        if (parsed.state) userState = parsed.state;
+        if (parsed.district) userDistrict = parsed.district;
+        if (parsed.villageOrCity || parsed.villageCity) userVillage = parsed.villageOrCity || parsed.villageCity;
+        if (parsed.streetAddress) userStreet = parsed.streetAddress;
+        if (parsed.pincode) userPincode = parsed.pincode;
       } catch {
         // fallback
       }
@@ -140,16 +157,79 @@ export default function SettingsPage() {
         setProfile((prev) => ({
           ...prev,
           ...parsed,
+          fullName: userName || parsed.fullName || "",
+          email: userEmail || parsed.email || "",
+          phone: userPhone || parsed.phone || "",
+          state: userState || parsed.state || "",
+          district: userDistrict || parsed.district || "",
+          villageOrCity: userVillage || parsed.villageOrCity || "",
+          streetAddress: userStreet || parsed.streetAddress || "",
+          pincode: userPincode || parsed.pincode || "",
+        }));
+      } catch {
+        setProfile((prev) => ({
+          ...prev,
           fullName: userName,
           email: userEmail,
           phone: userPhone,
+          state: userState,
+          district: userDistrict,
+          villageOrCity: userVillage,
+          streetAddress: userStreet,
+          pincode: userPincode,
         }));
-      } catch {
-        setProfile((prev) => ({ ...prev, fullName: userName, email: userEmail, phone: userPhone }));
       }
     } else {
-      setProfile((prev) => ({ ...prev, fullName: userName, email: userEmail, phone: userPhone }));
+      setProfile((prev) => ({
+        ...prev,
+        fullName: userName,
+        email: userEmail,
+        phone: userPhone,
+        state: userState,
+        district: userDistrict,
+        villageOrCity: userVillage,
+        streetAddress: userStreet,
+        pincode: userPincode,
+      }));
     }
+
+    // Load live user profile & farm counts from PostgreSQL
+    apiFetch<{
+      fullName?: string;
+      email?: string;
+      mobileNumber?: string;
+      state?: string;
+      district?: string;
+      villageOrCity?: string;
+      streetAddress?: string;
+      pincode?: string;
+    }>("/auth/me").then((res) => {
+      if (res?.data) {
+        const u = res.data;
+        setProfile((prev) => ({
+          ...prev,
+          fullName: u.fullName || prev.fullName,
+          email: u.email || prev.email,
+          phone: u.mobileNumber || prev.phone,
+          state: u.state || prev.state,
+          district: u.district || prev.district,
+          villageOrCity: u.villageOrCity || prev.villageOrCity,
+          streetAddress: u.streetAddress || prev.streetAddress,
+          pincode: u.pincode || prev.pincode,
+        }));
+        localStorage.setItem("agrifarm_user", JSON.stringify(u));
+        if (u.fullName) localStorage.setItem("agrifarm_farmer_name", u.fullName);
+      }
+    });
+
+    fetchLiveFarmData().then(({ farms, fisheriesBatches, poultryBatches }) => {
+      setProfile((prev) => ({
+        ...prev,
+        farmName: farms[0]?.name || prev.farmName,
+        totalPonds: fisheriesBatches.length,
+        totalSheds: poultryBatches.length,
+      }));
+    });
   }, [router]);
 
   const toggleLanguage = () => {
@@ -177,21 +257,43 @@ export default function SettingsPage() {
     router.replace("/login");
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     localStorage.setItem("agrifarm_farm_profile", JSON.stringify(profile));
     localStorage.setItem("agrifarm_farmer_name", profile.fullName);
-    
-    // Update agrifarm_user if present
-    const savedUserJson = localStorage.getItem("agrifarm_user");
-    if (savedUserJson) {
-      try {
-        const parsed = JSON.parse(savedUserJson);
-        parsed.name = profile.fullName;
-        parsed.phoneNumber = profile.phone;
-        localStorage.setItem("agrifarm_user", JSON.stringify(parsed));
-      } catch {
-        // ignore
+
+    const res = await apiFetch<Record<string, unknown>>("/auth/me", {
+      method: "PUT",
+      body: JSON.stringify({
+        fullName: profile.fullName,
+        mobileNumber: profile.phone,
+        state: profile.state,
+        district: profile.district,
+        villageOrCity: profile.villageOrCity,
+        streetAddress: profile.streetAddress,
+        pincode: profile.pincode,
+        preferredLanguage: lang,
+      }),
+    });
+
+    if (res?.data) {
+      localStorage.setItem("agrifarm_user", JSON.stringify(res.data));
+    } else {
+      const savedUserJson = localStorage.getItem("agrifarm_user");
+      if (savedUserJson) {
+        try {
+          const parsed = JSON.parse(savedUserJson);
+          parsed.fullName = profile.fullName;
+          parsed.name = profile.fullName;
+          parsed.mobileNumber = profile.phone;
+          parsed.phoneNumber = profile.phone;
+          parsed.state = profile.state;
+          parsed.district = profile.district;
+          parsed.villageOrCity = profile.villageOrCity;
+          localStorage.setItem("agrifarm_user", JSON.stringify(parsed));
+        } catch {
+          // ignore
+        }
       }
     }
 

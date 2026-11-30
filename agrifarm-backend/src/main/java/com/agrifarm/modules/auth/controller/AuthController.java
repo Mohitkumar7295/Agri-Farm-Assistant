@@ -131,6 +131,17 @@ public class AuthController {
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.error("User not found")));
     }
 
+    @PutMapping("/me")
+    public ResponseEntity<ApiResponse<User>> updateCurrentUser(@RequestBody Map<String, Object> updates) {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        if (tenantId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(ApiResponse.error("Authentication token is required"));
+        }
+        User updated = authService.updateProfile(tenantId, updates);
+        return ResponseEntity.ok(ApiResponse.success("Profile updated successfully", updated));
+    }
+
     @GetMapping("/check-email")
     public ResponseEntity<ApiResponse<Map<String, Object>>> checkEmail(@RequestParam String email) {
         String cleanEmail = email.toLowerCase().trim();
