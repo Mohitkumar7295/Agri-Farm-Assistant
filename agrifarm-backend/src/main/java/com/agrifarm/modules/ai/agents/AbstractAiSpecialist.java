@@ -25,6 +25,23 @@ public abstract class AbstractAiSpecialist implements AiSpecialist {
 
     private static final int DEFAULT_TOP_K = 5;
 
+    private static final List<String> OFF_TOPIC_INDICATORS = List.of(
+            "python", "javascript", "java code", "html", "css", "react", "sql query",
+            "movie", "film", "cricket", "football", "ipl", "song", "lyrics", "joke",
+            "poem", "politics", "election", "bitcoin", "crypto", "stock market",
+            "recipe", "biryani", "girlfriend", "boyfriend", "horoscope", "astrology"
+    );
+
+    private static final List<String> FARM_DOMAIN_INDICATORS = List.of(
+            "fish", "pond", "rohu", "catla", "mrigal", "pangasius", "tilapia", "prawn",
+            "shrimp", "water", "oxygen", "do", "ph", "ammonia", "nitrite", "alkalinity",
+            "aerator", "lime", "feed", "fcr", "poultry", "chicken", "broiler", "layer",
+            "chick", "shed", "litter", "egg", "vaccine", "ranikhet", "coccidiosis",
+            "disease", "ulcer", "mortality", "farm", "harvest", "profit", "expense",
+            "task", "weather", "rain", "heat", "temperature", "मछली", "तालाब", "मुर्गी",
+            "ब्रॉयलर", "अंडा", "चारा", "दाना", "रोग", "बीमारी", "खर्च", "लाभ", "मौसम", "पानी"
+    );
+
     private final PgVectorKnowledgeRetriever knowledgeRetriever;
     private final PromptTemplateManager promptTemplateManager;
     private final Stage2VerificationLayer verificationLayer;
@@ -37,6 +54,25 @@ public abstract class AbstractAiSpecialist implements AiSpecialist {
 
     @Override
     public SpecialistResponse advise(ChatQueryDto query) {
+        if (isClearlyOffTopic(query)) {
+            boolean isHindi = query != null && "hi".equalsIgnoreCase(query.getLanguage());
+            String refusal = isHindi
+                    ? "मैं केवल मत्स्य पालन (Fisheries), मुर्गी पालन (Poultry) और कृषि प्रबंधन से जुड़े सवालों में मदद कर सकता हूँ। कृपया अपने तालाब, शेड, रोग, आहार या खर्च के बारे में पूछें।"
+                    : "I can only assist with Fisheries, Poultry, and Farm Management questions. Please ask about your pond, shed, fish/bird health, feeding, or farm expenses.";
+            return SpecialistResponse.builder()
+                    .agentName(getAgentName())
+                    .protocol(getProtocolName())
+                    .answer(refusal)
+                    .citations(List.of())
+                    .verification(Stage2VerificationLayer.VerificationResult.builder()
+                            .verified(true)
+                            .sanitizedResponse(refusal)
+                            .warnings(List.of())
+                            .triggeredOverrides(List.of())
+                            .build())
+                    .build();
+        }
+
         hydrateTelemetryFromBatchContext(query);
         if (farmDataAiPipelineService != null) {
             farmDataAiPipelineService.enrichQueryWithLiveFarmData(query);
@@ -71,6 +107,19 @@ public abstract class AbstractAiSpecialist implements AiSpecialist {
                 .citations(citations)
                 .verification(verification)
                 .build();
+    }
+
+    private boolean isClearlyOffTopic(ChatQueryDto query) {
+        if (query == null || !StringUtils.hasText(query.getQuery())) {
+            return false;
+        }
+        String text = query.getQuery().toLowerCase(java.util.Locale.ROOT);
+        boolean hasOffTopic = OFF_TOPIC_INDICATORS.stream().anyMatch(text::contains);
+        if (!hasOffTopic) {
+            return false;
+        }
+        boolean hasFarmDomain = FARM_DOMAIN_INDICATORS.stream().anyMatch(text::contains);
+        return !hasFarmDomain;
     }
 
     @SuppressWarnings("unchecked")
