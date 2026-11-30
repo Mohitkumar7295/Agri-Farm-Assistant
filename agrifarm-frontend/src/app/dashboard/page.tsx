@@ -184,14 +184,51 @@ export default function DashboardPage() {
         }
 
         setFarms(farmData.farms || []);
-        setFisheriesBatches(farmData.fisheriesBatches || []);
-        setPoultryBatches(farmData.poultryBatches || []);
+
+        let resolvedFish = farmData.fisheriesBatches || [];
+        if (resolvedFish.length === 0) {
+          try {
+            const rawFish = localStorage.getItem("agrifarm_fisheries_batches");
+            if (rawFish) {
+              const parsed = JSON.parse(rawFish);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                resolvedFish = parsed;
+              }
+            }
+          } catch {}
+        }
+        setFisheriesBatches(resolvedFish);
+
+        let resolvedPoultry = farmData.poultryBatches || [];
+        if (resolvedPoultry.length === 0) {
+          try {
+            const rawPoultry = localStorage.getItem("agrifarm_poultry_flocks");
+            if (rawPoultry) {
+              const parsed = JSON.parse(rawPoultry);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                resolvedPoultry = parsed;
+              }
+            }
+          } catch {}
+        }
+        setPoultryBatches(resolvedPoultry);
 
         const taskList = Array.isArray(tasksRes?.data) ? tasksRes.data : [];
         setPendingTasksCount(taskList.filter((t) => !t.completed).length);
         setCompletedTasksCount(taskList.filter((t) => Boolean(t.completed)).length);
 
-        const expList = Array.isArray(expRes?.data) ? expRes.data : [];
+        let expList = Array.isArray(expRes?.data) ? expRes.data : [];
+        if (expList.length === 0) {
+          try {
+            const rawExp = localStorage.getItem("agrifarm_expenses");
+            if (rawExp) {
+              const parsed = JSON.parse(rawExp);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                expList = parsed;
+              }
+            }
+          } catch {}
+        }
         const todayStr = new Date().toISOString().slice(0, 10);
         let totalExp = 0;
         let todayExp = 0;
@@ -763,7 +800,13 @@ export default function DashboardPage() {
                 </div>
                 <div className="mt-2">
                   <p className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                    {isLiveLoading ? "—" : farms.length}
+                    {isLiveLoading
+                      ? "—"
+                      : farms.length > 0
+                      ? farms.length
+                      : fisheriesBatches.length > 0 || poultryBatches.length > 0
+                      ? 1
+                      : 0}
                   </p>
                   <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5 font-medium">
                     {lang === "hi"
@@ -927,6 +970,24 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
+                {/* Active Fisheries Batches List */}
+                {fisheriesBatches.length > 0 && (
+                  <div className="mb-3 flex flex-wrap gap-1.5">
+                    {fisheriesBatches.map((b) => {
+                      const count = b.speciesList.reduce((s, sp) => s + (sp.quantity || 0), 0);
+                      return (
+                        <span
+                          key={b.id}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 border border-teal-200/70 dark:border-teal-800/50 text-[11px] font-semibold"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-teal-500" />
+                          {b.name} ({count.toLocaleString("en-IN")})
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Footer Action */}
                 <div className="pt-2 flex items-center justify-between">
                   <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -1009,6 +1070,21 @@ export default function DashboardPage() {
                     </span>
                   </div>
                 </div>
+
+                {/* Active Poultry Batches List */}
+                {poultryBatches.length > 0 && (
+                  <div className="mb-3 flex flex-wrap gap-1.5">
+                    {poultryBatches.map((b) => (
+                      <span
+                        key={b.id}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50 text-[11px] font-semibold"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                        {b.name} ({(b.quantity || 0).toLocaleString("en-IN")})
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 {/* Footer Action */}
                 <div className="pt-2 flex items-center justify-between">
