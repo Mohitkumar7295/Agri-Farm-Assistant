@@ -10,11 +10,13 @@ import com.agrifarm.modules.fisheries.model.FishBatch;
 import com.agrifarm.modules.fisheries.model.PolycultureStock;
 import com.agrifarm.modules.fisheries.model.Pond;
 import com.agrifarm.modules.fisheries.repository.FishBatchRepository;
+import com.agrifarm.modules.fisheries.repository.PolycultureStockRepository;
 import com.agrifarm.modules.fisheries.repository.PondRepository;
 import com.agrifarm.modules.growth.model.SamplingLog;
 import com.agrifarm.modules.growth.repository.SamplingLogRepository;
 import com.agrifarm.modules.mortality.model.MortalityRecord;
 import com.agrifarm.modules.mortality.repository.MortalityRepository;
+import com.agrifarm.modules.mortality.service.SafeMortalityService;
 import com.agrifarm.modules.poultry.model.PoultryBatch;
 import com.agrifarm.modules.poultry.model.PoultryShed;
 import com.agrifarm.modules.poultry.repository.PoultryBatchRepository;
@@ -38,12 +40,14 @@ public class BatchAnalyticsService {
 
     private final FarmService farmService;
     private final FishBatchRepository fishBatchRepository;
+    private final PolycultureStockRepository polycultureStockRepository;
     private final PondRepository pondRepository;
     private final PoultryBatchRepository poultryBatchRepository;
     private final PoultryShedRepository poultryShedRepository;
     private final DailyFeedLogRepository feedLogRepository;
     private final SamplingLogRepository samplingLogRepository;
     private final MortalityRepository mortalityRepository;
+    private final SafeMortalityService safeMortalityService;
     private final ExpenseRepository expenseRepository;
 
     @Transactional(readOnly = true)
@@ -93,7 +97,10 @@ public class BatchAnalyticsService {
             feedLogs = feedLogRepository.findAllByEntityIdOrderByLoggedAtAsc(pond.getId());
         }
 
-        List<MortalityRecord> mortalities = mortalityRepository.findAllByEntityIdOrderByLogDateAsc(batch.getId());
+        List<MortalityRecord> mortalities = new ArrayList<>(mortalityRepository.findAllByEntityIdOrderByLogDateAsc(batch.getId()));
+        for (PolycultureStock st : stocks) {
+            mortalities.addAll(mortalityRepository.findAllByEntityIdOrderByLogDateAsc(st.getId()));
+        }
         List<ExpenseRecord> expenses = expenseRepository.findAllByBatchIdAndUserIdOrderByIncurredOnAsc(batch.getId(), userId);
 
         return assembleAnalytics(
@@ -136,7 +143,10 @@ public class BatchAnalyticsService {
             feedLogs = feedLogRepository.findAllByEntityIdOrderByLoggedAtAsc(shed.getId());
         }
 
-        List<MortalityRecord> mortalities = mortalityRepository.findAllByEntityIdOrderByLogDateAsc(batch.getId());
+        List<MortalityRecord> mortalities = new ArrayList<>(mortalityRepository.findAllByEntityIdOrderByLogDateAsc(batch.getId()));
+        for (PolycultureStock st : stocks) {
+            mortalities.addAll(mortalityRepository.findAllByEntityIdOrderByLogDateAsc(st.getId()));
+        }
         List<ExpenseRecord> expenses = expenseRepository.findAllByBatchIdAndUserIdOrderByIncurredOnAsc(batch.getId(), userId);
 
         return assembleAnalytics(
@@ -310,6 +320,95 @@ public class BatchAnalyticsService {
                         .build())
                 .fcrSeries(fcrSeries)
                 .build();
+    }
+
+    @Transactional
+    public BatchAnalyticsDto logFeed(UUID batchId, LocalDate date, String feedType, double weightKg, Double costPerKg) {
+        UUID userId = farmService.requireCurrentUserId();
+        String entityType = resolveOwnedBatchDomain(batchId);
+        LocalDate effectiveDate = date != null ? date : LocalDate.now();
+        DailyFeedLog log = DailyFeedLog.builder()
+                .userId(userId)
+                .entityType(entityType)
+                .entityId(batchId)
+                .feedType(feedType != null && !feedType.isBlank() ? feedType.trim() : "Standard Feed")
+                .quantityKg(weightKg)
+                .costPerKg(costPerKg)
+                .loggedAt(effectiveDate.atStartOfDay(ZoneId.systemDefault()).toInstant())
+                .build();
+        feedLogRepository.save(log);
+        return getBatchAnalytics(batchId);
+    }
+
+    @Transactional
+    public BatchAnalyticsDto logMortality(UUID batchId, LocalDate date, int count, String reason) {
+        String entityType = resolveOwnedBatchDomain(batchId);
+        LocalDate effectiveDate = date != null ? date : LocalDate.now();
+        if ("POULTRY".equals(entityType)) {
+            safeMortalityService.recordMortality("POULTRY_BATCH", batchId, count, reason, null, effectiveDate);
+        } else {
+            FishBatch batch = fishBatchRepository.findById(batchId)
+                    .orElseThrow(() -> new IllegalArgumentException("Batch not found: " + batchId));
+            PolycultureStock targetStock = (batch.getStocks() != null ? batch.getStocks() : List.<PolycultureStock>of()).stream()
+                    .filter(s -> s.getCurrentQuantity() != null && s.getCurrentQuantity() >= count)
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Insufficient fish stock for mortality count: " + count));
+            safeMortalityService.recordMortality("POLYCULTURE_STOCK", targetStock.getId(), count, reason, null, effectiveDate);
+        }
+        return getBatchAnalytics(batchId);
+    }
+
+    @Transactional
+    public BatchAnalyticsDto logSampling(UUID batchId, LocalDate date, double avgBodyWeightGrams) {
+        UUID userId = farmService.requireCurrentUserId();
+        String entityType = resolveOwnedBatchDomain(batchId);
+        LocalDate effectiveDate = date != null ? date : LocalDate.now();
+        int currentCount = 0;
+        if ("POULTRY".equals(entityType)) {
+            PoultryBatch pb = poultryBatchRepository.findById(batchId)
+                    .orElseThrow(() -> new IllegalArgumentException("Poultry batch not found: " + batchId));
+            pb.setCurrentAvgWeightGrams(avgBodyWeightGrams);
+            poultryBatchRepository.save(pb);
+            currentCount = pb.getCurrentQuantity() != null ? pb.getCurrentQuantity() : 0;
+        } else {
+            FishBatch fb = fishBatchRepository.findById(batchId)
+                    .orElseThrow(() -> new IllegalArgumentException("Fish batch not found: " + batchId));
+            List<PolycultureStock> stocks = fb.getStocks() != null ? fb.getStocks() : List.of();
+            for (PolycultureStock st : stocks) {
+                st.setCurrentAvgWeightGrams(avgBodyWeightGrams);
+                currentCount += st.getCurrentQuantity() != null ? st.getCurrentQuantity() : 0;
+            }
+            polycultureStockRepository.saveAll(stocks);
+        }
+
+        double estBiomassKg = round2((currentCount * avgBodyWeightGrams) / 1000.0);
+        samplingLogRepository.save(SamplingLog.builder()
+                .userId(userId)
+                .entityType(entityType)
+                .batchId(batchId)
+                .sampleSizeCount(Math.max(1, Math.min(30, currentCount)))
+                .averageWeightGrams(avgBodyWeightGrams)
+                .samplingDate(effectiveDate)
+                .estimatedBiomassKg(estBiomassKg)
+                .build());
+
+        return getBatchAnalytics(batchId);
+    }
+
+    private String resolveOwnedBatchDomain(UUID batchId) {
+        Optional<FishBatch> fishOpt = fishBatchRepository.findById(batchId);
+        if (fishOpt.isPresent()) {
+            Pond pond = pondRepository.findById(fishOpt.get().getPondId())
+                    .orElseThrow(() -> new IllegalArgumentException("Pond not found for batch: " + batchId));
+            farmService.requireOwnedFarm(pond.getFarmId());
+            return "FISHERIES";
+        }
+        PoultryBatch pb = poultryBatchRepository.findById(batchId)
+                .orElseThrow(() -> new IllegalArgumentException("Batch not found: " + batchId));
+        PoultryShed shed = poultryShedRepository.findById(pb.getShedId())
+                .orElseThrow(() -> new IllegalArgumentException("Shed not found for batch: " + batchId));
+        farmService.requireOwnedFarm(shed.getFarmId());
+        return "POULTRY";
     }
 
     private double round2(double value) {

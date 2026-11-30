@@ -43,6 +43,7 @@ import {
   COMMON_POULTRY_BREEDS,
   PoultryCategory,
 } from "@/types/poultry";
+import { BatchAnalyticsDashboard } from "@/components/analytics/BatchAnalyticsDashboard";
 import { fetchLiveFarmData } from "@/lib/api-client";
 import {
   poultryTranslations,
@@ -1507,6 +1508,34 @@ export default function PoultryPage() {
 
             {/* Scrollable Management Body */}
             <div className="p-5 sm:p-6 space-y-6 overflow-y-auto">
+              {/* Batch Operational & Financial KPIs + Recharts Analytics */}
+              <div className="p-4 rounded-2xl border border-emerald-100 bg-slate-50/40">
+                <BatchAnalyticsDashboard
+                  batchId={selectedFlockForManage.id}
+                  domain="POULTRY"
+                  lang={lang}
+                  fallbackSeed={{
+                    batchId: selectedFlockForManage.id,
+                    batchCode: selectedFlockForManage.name,
+                    domain: "POULTRY",
+                    startDate: selectedFlockForManage.stockingDate,
+                    initialCount: selectedFlockForManage.initialBirds,
+                    currentCount: selectedFlockForManage.currentBirds,
+                    initialAvgWeightGrams: 42,
+                    latestAvgWeightGrams: selectedFlockForManage.currentWeightGrams,
+                    totalFeedKg: selectedFlockForManage.feedingHistory.reduce(
+                      (sum, f) => sum + (f.rationKg || 0),
+                      0
+                    ),
+                    feedHistory: selectedFlockForManage.feedingHistory.map((f) => ({
+                      date: f.date,
+                      rationKg: f.rationKg,
+                      feedType: f.feedType,
+                    })),
+                  }}
+                />
+              </div>
+
               {/* Key Metrics Grid (Actual Backend Data) */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">

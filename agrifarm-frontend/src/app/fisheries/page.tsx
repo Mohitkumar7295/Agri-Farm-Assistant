@@ -43,6 +43,7 @@ import {
   FishSpeciesName,
 } from "@/types/fisheries";
 import { fetchLiveFarmData } from "@/lib/api-client";
+import { BatchAnalyticsDashboard } from "@/components/analytics/BatchAnalyticsDashboard";
 import {
   fisheriesTranslations,
   FisheriesLanguage,
@@ -1439,6 +1440,32 @@ export default function FisheriesPage() {
                   >
                     <X className="w-5 h-5" />
                   </button>
+                </div>
+
+                {/* Batch Operational & Financial KPIs + Recharts Analytics */}
+                <div className="my-4 p-4 rounded-2xl border border-emerald-100 bg-slate-50/40">
+                  <BatchAnalyticsDashboard
+                    batchId={selectedBatchForManage.id}
+                    domain="FISHERIES"
+                    lang={lang}
+                    fallbackSeed={{
+                      batchId: selectedBatchForManage.id,
+                      batchCode: selectedBatchForManage.name,
+                      domain: "FISHERIES",
+                      startDate: selectedBatchForManage.stockingDate,
+                      initialCount: getBatchTotalFish(selectedBatchForManage),
+                      currentCount: getBatchTotalFish(selectedBatchForManage),
+                      initialAvgWeightGrams:
+                        selectedBatchForManage.speciesList[0]?.initialWeightGrams || 15,
+                      latestAvgWeightGrams: getBatchAverageWeightGrams(selectedBatchForManage),
+                      totalFeedKg: selectedBatchForManage.todayFeedKg || 0,
+                      feedHistory: selectedBatchForManage.feedingHistory.map((f) => ({
+                        date: f.date,
+                        rationKg: f.rationKg,
+                        feedType: f.feedType,
+                      })),
+                    }}
+                  />
                 </div>
 
                 {/* 4 Tabs: Growth, Water Quality, Feed, Health */}
